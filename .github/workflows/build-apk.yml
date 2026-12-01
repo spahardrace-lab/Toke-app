@@ -35,5 +35,5 @@ jobs:
         with:
           name: toke-release-apk
           path: build/app/outputs/flutter-apk/app-release.apk
-          sed -i 's/Icons.kite_surfing/Icons.kitesurfing/g' lib/screens/map_screen.dart
-          sed -i 's/initialValue:/value:/g' lib/screens/judge_screen.dart
+          sed -i 's/Icons.kitesurfing/Icons.kitesurfing/g' lib/screens/map_screen.dart
+          sed -i 's/Value:/value:/g' lib/screens/judge_screen.dart
