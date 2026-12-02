@@ -7,6 +7,28 @@ class MapScreen extends StatelessWidget {
   final AppState state;
   const MapScreen({super.key, required this.state});
 
+  String _tileUrl(MapLayerType layer) {
+    switch (layer) {
+      case MapLayerType.satellite:
+        return "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
+      case MapLayerType.topo:
+        return "https://tile.opentopomap.org/{z}/{x}/{y}.png";
+      case MapLayerType.osm:
+        return "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+    }
+  }
+
+  String _layerName(MapLayerType layer) {
+    switch (layer) {
+      case MapLayerType.satellite:
+        return "Спутник";
+      case MapLayerType.topo:
+        return "Топо";
+      case MapLayerType.osm:
+        return "Схема";
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
@@ -15,7 +37,6 @@ class MapScreen extends StatelessWidget {
         final route = state.checkpoints.map((c) => c.position).toList();
         final markers = <Marker>[];
 
-        // КП
         for (final c in state.checkpoints) {
           markers.add(Marker(
             point: c.position,
@@ -25,23 +46,33 @@ class MapScreen extends StatelessWidget {
               onTap: () => _showCp(context, c.id),
               child: CircleAvatar(
                 backgroundColor: c.serviced ? Colors.green : Colors.lightBlue,
-                child: Text("${c.id}", style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12)),
+                child: Text("${c.id}",
+                    style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 12)),
               ),
             ),
           ));
         }
-        // Ночёвки
+
         for (final t in state.teams) {
           for (final n in t.nights) {
             markers.add(Marker(
               point: n.position,
               width: 30,
               height: 30,
-              child: const CircleAvatar(backgroundColor: Color(0xFF1E3A5F), child: Text("N", style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold))),
+              child: const CircleAvatar(
+                  backgroundColor: Color(0xFF1E3A5F),
+                  child: Text("N",
+                      style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold))),
             ));
           }
         }
-        // Команды
+
         for (final t in state.teams) {
           final pos = state.teamPosition(t);
           markers.add(Marker(
@@ -49,46 +80,94 @@ class MapScreen extends StatelessWidget {
             width: 40,
             height: 40,
             child: GestureDetector(
-              onTap: () => state.selectTeam(state.selectedTeamId == t.id ? null : t.id),
+              onTap: () => state
+                  .selectTeam(state.selectedTeamId == t.id ? null : t.id),
               child: CircleAvatar(
                 backgroundColor: Color(t.colorValue),
-                child: const Icon(Icons.kite_surfing, color: Colors.white, size: 18),
+                child: const Icon(Icons.kitesurfing,
+                    color: Colors.white, size: 18),
               ),
             ),
           ));
         }
 
         final polylines = <Polyline>[
-          Polyline(points: route, color: const Color(0xFF0E4A7A), strokeWidth: 4),
+          Polyline(
+              points: route, color: const Color(0xFF0E4A7A), strokeWidth: 4),
         ];
         for (final t in state.teams) {
-          if (state.selectedTeamId != null && state.selectedTeamId != t.id) continue;
-          polylines.add(Polyline(points: state.teamTrack(t), color: Color(t.colorValue), strokeWidth: 4));
+          if (state.selectedTeamId != null && state.selectedTeamId != t.id) {
+            continue;
+          }
+          polylines.add(Polyline(
+              points: state.teamTrack(t),
+              color: Color(t.colorValue),
+              strokeWidth: 4));
         }
 
         return Column(
           children: [
             Padding(
-              padding: const EdgeInsets.all(12),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               child: Row(children: [
-                Expanded(child: Text("Лидер: ${([...state.teams]..sort((a, b) => b.progress.compareTo(a.progress))).first.name} • ${state.clockLabel}", style: const TextStyle(fontWeight: FontWeight.bold))),
-                ElevatedButton(onPressed: state.toggleSimulation, child: Text(state.simulating ? "⏸ Пауза" : "▶ Симуляция")),
-                const SizedBox(width: 8),
-                OutlinedButton(onPressed: state.resetDemo, child: const Text("Сброс")),
+                Expanded(
+                    child: Text(
+                        "Лидер: ${([...state.teams]..sort((a, b) => b.progress.compareTo(a.progress))).first.name} • ${state.clockLabel}",
+                        style: const TextStyle(fontWeight: FontWeight.bold))),
+                ElevatedButton(
+                    onPressed: state.toggleSimulation,
+                    child: Text(state.simulating ? "⏸ Пауза" : "▶ Симуляция")),
+                const SizedBox(width: 6),
+                OutlinedButton(
+                    onPressed: state.resetDemo, child: const Text("Сброс")),
               ]),
             ),
             Expanded(
-              child: FlutterMap(
-                options: MapOptions(initialCenter: const LatLng(62.65, 35.05), initialZoom: 8),
+              child: Stack(
                 children: [
-                  TileLayer(urlTemplate: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", userAgentPackageName: "ru.transonego.toke"),
-                  PolylineLayer(polylines: polylines),
-                  MarkerLayer(markers: markers),
+                  FlutterMap(
+                    options: const MapOptions(
+                        initialCenter: LatLng(62.65, 35.05), initialZoom: 8),
+                    children: [
+                      TileLayer(
+                          urlTemplate: _tileUrl(state.mapLayer),
+                          userAgentPackageName: "ru.transonego.toke"),
+                      PolylineLayer(polylines: polylines),
+                      MarkerLayer(markers: markers),
+                    ],
+                  ),
+                  Positioned(
+                    top: 10,
+                    right: 10,
+                    child: Card(
+                      elevation: 3,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 6, vertical: 4),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: MapLayerType.values.map((layer) {
+                            final active = state.mapLayer == layer;
+                            return Padding(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 2),
+                              child: ChoiceChip(
+                                label: Text(_layerName(layer),
+                                    style: const TextStyle(fontSize: 12)),
+                                selected: active,
+                                onSelected: (_) => state.setMapLayer(layer),
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                      ),
+                    ),
+                  ),
                 ],
               ),
             ),
             SizedBox(
-              height: 150,
+              height: 140,
               child: ListView.builder(
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.all(10),
@@ -96,13 +175,20 @@ class MapScreen extends StatelessWidget {
                 itemBuilder: (_, i) {
                   final t = state.teams[i];
                   final sel = state.selectedTeamId == t.id;
-                  return Card(
-                    color: sel ? Colors.blue.shade50 : Colors.white,
-                    child: ListTile(
-                      leading: CircleAvatar(backgroundColor: Color(t.colorValue)),
-                      title: Text(t.name, style: const TextStyle(fontWeight: FontWeight.bold)),
-                      subtitle: Text("${t.kmPassed} км • КП ${t.currentCpIndex + 1}/21 • ${t.status}"),
-                      onTap: () => state.selectTeam(sel ? null : t.id),
+                  return SizedBox(
+                    width: 240,
+                    child: Card(
+                      color: sel ? Colors.blue.shade50 : Colors.white,
+                      child: ListTile(
+                        leading:
+                            CircleAvatar(backgroundColor: Color(t.colorValue)),
+                        title: Text(t.name,
+                            style:
+                                const TextStyle(fontWeight: FontWeight.bold)),
+                        subtitle: Text(
+                            "${t.kmPassed} км • КП ${t.currentCpIndex + 1}/21\n${t.status}"),
+                        onTap: () => state.selectTeam(sel ? null : t.id),
+                      ),
                     ),
                   );
                 },
@@ -119,15 +205,22 @@ class MapScreen extends StatelessWidget {
     final visits = <String>[];
     for (final t in state.teams) {
       for (final v in t.visits) {
-        if (v.cpId == cpId) visits.add("${t.name}: ${v.arrival ?? ''} / ${v.departure ?? ''}");
+        if (v.cpId == cpId) {
+          visits.add("${t.name}: ${v.arrival ?? ''} / ${v.departure ?? ''}");
+        }
       }
     }
     showDialog(
       context: context,
       builder: (_) => AlertDialog(
         title: Text("${c.id}. ${c.name}"),
-        content: Text("${c.km} км • ${c.serviced ? 'Обслуживаемый (судья)' : 'Необслуживаемый'}\nGPS: ${c.position.latitude}, ${c.position.longitude}\n\n${visits.isEmpty ? 'Пока никто не отмечен' : visits.join('\n')}"),
-        actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text("Закрыть"))],
+        content: Text(
+            "${c.km} км • ${c.serviced ? 'Обслуживаемый (судья)' : 'Необслуживаемый'}\nGPS: ${c.position.latitude}, ${c.position.longitude}\n\n${visits.isEmpty ? 'Пока никто не отмечен' : visits.join('\n')}"),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text("Закрыть"))
+        ],
       ),
     );
   }
