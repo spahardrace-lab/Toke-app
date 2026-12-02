@@ -1,11 +1,17 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../config.dart';
 import '../data/toke_data.dart';
 import '../models/models.dart';
 
-/// Состояние приложения: команды, КП, журнал, симуляция.
-/// В боевом варианте здесь же будет синхронизация с Supabase/Firebase.
+enum MapLayerType { osm, satellite, topo }
+
+/// Состояние приложения: команды, КП, журнал, симуляция,
+/// офлайн-очередь судейских отметок и синхронизация с Supabase.
 class AppState extends ChangeNotifier {
   final List<Checkpoint> checkpoints = TokeData.checkpoints;
   List<Team> teams = TokeData.seedTeams();
@@ -16,9 +22,70 @@ class AppState extends ChangeNotifier {
   ];
 
   String? selectedTeamId;
-  int raceMinutes = 9 * 60 + 40; // демо-часы от 03.03 10:00
+  int raceMinutes = 9 * 60 + 40;
   Timer? _simTimer;
   bool get simulating => _simTimer != null;
+
+  MapLayerType mapLayer = MapLayerType.satellite;
+  bool judgeUnlocked = false;
+  /// null = главный судья (все КП), иначе ID конкретного КП
+  int? judgeCpId;
+  List<Map<String, dynamic>> pendingQueue = [];
+  bool syncing = false;
+  String? lastSyncStatus;
+
+  AppState() {
+    _loadQueue();
+  }
+
+  Future<void> _loadQueue() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString('toke_pending_queue');
+      if (raw != null) {
+        pendingQueue = List<Map<String, dynamic>>.from(jsonDecode(raw));
+        notifyListeners();
+        if (AppConfig.isOnlineEnabled && pendingQueue.isNotEmpty) {
+          syncPending();
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveQueue() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('toke_pending_queue', jsonEncode(pendingQueue));
+    } catch (_) {}
+  }
+
+  void setMapLayer(MapLayerType layer) {
+    mapLayer = layer;
+    notifyListeners();
+  }
+
+  bool unlockJudge(String pin) {
+    final p = pin.trim();
+    if (p == AppConfig.masterJudgePin) {
+      judgeUnlocked = true;
+      judgeCpId = null;
+      notifyListeners();
+      return true;
+    }
+    if (AppConfig.cpPins.containsKey(p)) {
+      judgeUnlocked = true;
+      judgeCpId = AppConfig.cpPins[p];
+      notifyListeners();
+      return true;
+    }
+    return false;
+  }
+
+  void lockJudge() {
+    judgeUnlocked = false;
+    judgeCpId = null;
+    notifyListeners();
+  }
 
   String get clockLabel {
     final total = 10 * 60 + raceMinutes;
@@ -54,7 +121,12 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  void addVisit({required int cpId, required String teamId, required bool isArrival, String? comment}) {
+  Future<void> addVisit({
+    required int cpId,
+    required String teamId,
+    required bool isArrival,
+    String? comment,
+  }) async {
     final t = teams.firstWhere((e) => e.id == teamId);
     final c = checkpoints.firstWhere((e) => e.id == cpId);
     final now = clockLabel;
@@ -63,7 +135,7 @@ class AppState extends ChangeNotifier {
       if (x.cpId == cpId) v = x;
     }
     v ??= Visit(cpId: cpId);
-    if (v != null && !t.visits.contains(v)) t.visits.add(v);
+    if (!t.visits.contains(v)) t.visits.add(v);
     if (isArrival) {
       v.arrival = now;
     } else {
@@ -72,20 +144,85 @@ class AppState extends ChangeNotifier {
     if (comment != null && comment.isNotEmpty) v.comment = comment;
     t.progress = t.progress > (cpId - 1) ? t.progress : (cpId - 1).toDouble();
     if (cpId == 21) t.status = "Финиш ✅";
-    logEntries.insert(0, "$now — ${t.name}: ${isArrival ? 'приход' : 'уход'} на КП ${c.name}${comment != null && comment.isNotEmpty ? ' • $comment' : ''}");
+    logEntries.insert(0,
+        "$now — ${t.name}: ${isArrival ? 'приход' : 'уход'} на КП ${c.name}${comment != null && comment.isNotEmpty ? ' • $comment' : ''}");
+
+    // Сохраняем в офлайн-очередь и пытаемся отправить в Supabase
+    pendingQueue.add({
+      'type': 'visit',
+      'team_id': teamId,
+      'cp_id': cpId,
+      'is_arrival': isArrival,
+      'time_label': now,
+      'comment': comment ?? '',
+      'created_at': DateTime.now().toIso8601String(),
+    });
+    await _saveQueue();
     notifyListeners();
+    if (AppConfig.isOnlineEnabled) {
+      await syncPending();
+    }
   }
 
-  void addNight(String teamId) {
+  Future<void> addNight(String teamId) async {
     final t = teams.firstWhere((e) => e.id == teamId);
     final pos = teamPosition(t);
+    final nightPos = LatLng(pos.latitude + 0.02, pos.longitude + 0.02);
     t.nights.add(NightStop(
-      position: LatLng(pos.latitude + 0.02, pos.longitude + 0.02),
+      position: nightPos,
       arrival: clockLabel,
       departure: "—",
       label: "Ночёвка ${t.nights.length + 1}",
     ));
     logEntries.insert(0, "$clockLabel — ${t.name}: ночёвка (точка на треке)");
+
+    pendingQueue.add({
+      'type': 'night',
+      'team_id': teamId,
+      'lat': nightPos.latitude,
+      'lng': nightPos.longitude,
+      'time_label': clockLabel,
+      'created_at': DateTime.now().toIso8601String(),
+    });
+    await _saveQueue();
+    notifyListeners();
+    if (AppConfig.isOnlineEnabled) {
+      await syncPending();
+    }
+  }
+
+  Future<void> syncPending() async {
+    if (!AppConfig.isOnlineEnabled || pendingQueue.isEmpty || syncing) return;
+    syncing = true;
+    notifyListeners();
+    final remaining = <Map<String, dynamic>>[];
+    for (final item in pendingQueue) {
+      try {
+        final table = item['type'] == 'night' ? 'nights' : 'visits';
+        final body = Map<String, dynamic>.from(item)..remove('type');
+        final res = await http.post(
+          Uri.parse('${AppConfig.supabaseUrl}/rest/v1/$table'),
+          headers: {
+            'apikey': AppConfig.supabaseAnonKey,
+            'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+            'Content-Type': 'application/json',
+            'Prefer': 'return=minimal',
+          },
+          body: jsonEncode(body),
+        );
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          remaining.add(item);
+        }
+      } catch (_) {
+        remaining.add(item);
+      }
+    }
+    pendingQueue = remaining;
+    await _saveQueue();
+    syncing = false;
+    lastSyncStatus = pendingQueue.isEmpty
+        ? 'Синхронизировано ✅'
+        : 'Осталось в очереди: ${pendingQueue.length}';
     notifyListeners();
   }
 
@@ -112,8 +249,10 @@ class AppState extends ChangeNotifier {
             final c = checkpoints[cpIdx - 1];
             final has = t.visits.any((v) => v.cpId == c.id);
             if (c.serviced && !has) {
-              t.visits.add(Visit(cpId: c.id, arrival: clockLabel, departure: clockLabel));
-              logEntries.insert(0, "$clockLabel — ${t.name}: авто-отметка на КП ${c.name} (симуляция GPS)");
+              t.visits.add(
+                  Visit(cpId: c.id, arrival: clockLabel, departure: clockLabel));
+              logEntries.insert(0,
+                  "$clockLabel — ${t.name}: авто-отметка на КП ${c.name} (симуляция GPS)");
             }
           }
         }
