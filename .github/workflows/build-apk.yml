@@ -18,6 +18,17 @@ jobs:
         with:
           flutter-version: '3.22.0'
           channel: 'stable'
+      - name: Arrange files
+        run: |
+          mkdir -p lib/models lib/data lib/state lib/screens
+          [ -f lib/models.dart ] && mv lib/models.dart lib/models/ || true
+          [ -f lib/toke_data.dart ] && mv lib/toke_data.dart lib/data/ || true
+          [ -f lib/app_state.dart ] && mv lib/app_state.dart lib/state/ || true
+          [ -f lib/map_screen.dart ] && mv lib/map_screen.dart lib/screens/ || true
+          [ -f lib/table_screen.dart ] && mv lib/table_screen.dart lib/screens/ || true
+          [ -f lib/bars_screen.dart ] && mv lib/bars_screen.dart lib/screens/ || true
+          [ -f lib/judge_screen.dart ] && mv lib/judge_screen.dart lib/screens/ || true
+          [ -f lib/rider_screen.dart ] && mv lib/rider_screen.dart lib/screens/ || true
       - run: flutter pub get
       - run: flutter create . --project-name toke_app --platforms=android
       - name: Fix Kotlin version & GPS permissions
