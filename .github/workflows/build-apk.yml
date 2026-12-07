@@ -18,7 +18,7 @@ jobs:
         with:
           flutter-version: '3.22.0'
           channel: 'stable'
-      - name: Arrange files
+      - name: Arrange files  [ -f lib/rider_screen.dart ] && mv lib/rider_screen.dart lib/screens/ || true
         run: |
           mkdir -p lib/models lib/data lib/state lib/screens
           [ -f lib/models.dart ] && mv lib/models.dart lib/models/
