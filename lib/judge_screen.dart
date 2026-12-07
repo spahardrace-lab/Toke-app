@@ -187,6 +187,50 @@ class _JudgeScreenState extends State<JudgeScreen> {
                 },
                 icon: const Icon(Icons.bedtime),
                 label: const Text("Ночёвка команды")),
+            if (state.activeCpTimers.entries
+                .any((e) => e.key.startsWith('${effectiveCpId}_'))) ...[
+              const SizedBox(height: 16),
+              const Text("Сейчас на КП (отсечка 30 мин):",
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+              const SizedBox(height: 6),
+              for (final entry in state.activeCpTimers.entries
+                  .where((e) => e.key.startsWith('${effectiveCpId}_')))
+                Builder(builder: (_) {
+                  final tid = entry.key.split('_').sublist(1).join('_');
+                  final team = state.teams.firstWhere((t) => t.id == tid);
+                  final elapsed = DateTime.now().difference(entry.value);
+                  final left = const Duration(minutes: 30) - elapsed;
+                  final warn = left.inMinutes < 5;
+                  final mm = left.inMinutes.abs().toString().padLeft(2, '0');
+                  final ss =
+                      (left.inSeconds.abs() % 60).toString().padLeft(2, '0');
+                  return Card(
+                    color: warn ? Colors.orange.shade50 : Colors.blue.shade50,
+                    child: ListTile(
+                      title: Text(team.name,
+                          style: const TextStyle(fontWeight: FontWeight.bold)),
+                      subtitle: Text(
+                        left.isNegative
+                            ? "Пересидели: +$mm:$ss — ПОРА ВЫПУСКАТЬ!"
+                            : warn
+                                ? "Осталось $mm:$ss — скоро выход!"
+                                : "Осталось $mm:$ss",
+                        style: TextStyle(
+                            color: warn ? Colors.red.shade800 : Colors.black87,
+                            fontWeight:
+                                warn ? FontWeight.bold : FontWeight.normal),
+                      ),
+                      trailing: ElevatedButton(
+                        onPressed: () => state.addVisit(
+                            cpId: effectiveCpId,
+                            teamId: tid,
+                            isArrival: false),
+                        child: const Text("Выпустить"),
+                      ),
+                    ),
+                  );
+                }),
+            ],
             const SizedBox(height: 18),
             const Text("Журнал отметок",
                 style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),

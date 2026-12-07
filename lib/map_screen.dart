@@ -74,14 +74,17 @@ class MapScreen extends StatelessWidget {
         }
 
         for (final t in state.teams) {
+          if (state.selectedTeamIds.isNotEmpty &&
+              !state.selectedTeamIds.contains(t.id)) {
+            continue;
+          }
           final pos = state.teamPosition(t);
           markers.add(Marker(
             point: pos,
             width: 40,
             height: 40,
             child: GestureDetector(
-              onTap: () => state
-                  .selectTeam(state.selectedTeamId == t.id ? null : t.id),
+              onTap: () => state.toggleTeamFilter(t.id),
               child: CircleAvatar(
                 backgroundColor: Color(t.colorValue),
                 child: const Icon(Icons.kitesurfing,
@@ -96,7 +99,8 @@ class MapScreen extends StatelessWidget {
               points: route, color: const Color(0xFF0E4A7A), strokeWidth: 4),
         ];
         for (final t in state.teams) {
-          if (state.selectedTeamId != null && state.selectedTeamId != t.id) {
+          if (state.selectedTeamIds.isNotEmpty &&
+              !state.selectedTeamIds.contains(t.id)) {
             continue;
           }
           polylines.add(Polyline(
@@ -168,30 +172,46 @@ class MapScreen extends StatelessWidget {
             ),
             SizedBox(
               height: 140,
-              child: ListView.builder(
+              child: ListView(
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.all(10),
-                itemCount: state.teams.length,
-                itemBuilder: (_, i) {
-                  final t = state.teams[i];
-                  final sel = state.selectedTeamId == t.id;
-                  return SizedBox(
-                    width: 240,
+                children: [
+                  SizedBox(
+                    width: 110,
                     child: Card(
-                      color: sel ? Colors.blue.shade50 : Colors.white,
-                      child: ListTile(
-                        leading:
-                            CircleAvatar(backgroundColor: Color(t.colorValue)),
-                        title: Text(t.name,
-                            style:
-                                const TextStyle(fontWeight: FontWeight.bold)),
-                        subtitle: Text(
-                            "${t.kmPassed} км • КП ${t.currentCpIndex + 1}/21\n${t.status}"),
-                        onTap: () => state.selectTeam(sel ? null : t.id),
+                      color: state.selectedTeamIds.isEmpty
+                          ? Colors.blue.shade50
+                          : Colors.white,
+                      child: InkWell(
+                        onTap: state.clearTeamFilter,
+                        child: const Center(
+                          child: Text("Все\nкоманды",
+                              textAlign: TextAlign.center,
+                              style: TextStyle(fontWeight: FontWeight.bold)),
+                        ),
                       ),
                     ),
-                  );
-                },
+                  ),
+                  for (final t in state.teams)
+                    SizedBox(
+                      width: 240,
+                      child: Card(
+                        color: state.selectedTeamIds.contains(t.id)
+                            ? Colors.blue.shade50
+                            : Colors.white,
+                        child: ListTile(
+                          leading: CircleAvatar(
+                              backgroundColor: Color(t.colorValue)),
+                          title: Text(t.name,
+                              style:
+                                  const TextStyle(fontWeight: FontWeight.bold)),
+                          subtitle: Text(
+                              "${t.kmPassed} км • КП ${t.currentCpIndex + 1}/21\n${t.status}"),
+                          onTap: () => state.toggleTeamFilter(t.id),
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ),
           ],

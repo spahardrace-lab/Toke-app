@@ -21,7 +21,7 @@ class AppState extends ChangeNotifier {
     "03.03 15:02 — Ветер.ок: уход с КП Пяльма-1",
   ];
 
-  String? selectedTeamId;
+  Set<String> selectedTeamIds = {};
   int raceMinutes = 9 * 60 + 40;
   Timer? _simTimer;
   bool get simulating => _simTimer != null;
@@ -33,9 +33,21 @@ class AppState extends ChangeNotifier {
   List<Map<String, dynamic>> pendingQueue = [];
   bool syncing = false;
   String? lastSyncStatus;
+  Map<String, List<LatLng>> liveTracks = {};
+  Timer? _liveTimer;
+  /// Активные таймеры на КП: ключ "cpId_teamId" -> время прихода
+  Map<String, DateTime> activeCpTimers = {};
+  Timer? _uiTickTimer;
 
   AppState() {
     _loadQueue();
+    _uiTickTimer =
+        Timer.periodic(const Duration(seconds: 1), (_) => notifyListeners());
+    if (AppConfig.isOnlineEnabled) {
+      fetchLiveFromSupabase();
+      _liveTimer = Timer.periodic(
+          const Duration(seconds: 15), (_) => fetchLiveFromSupabase());
+    }
   }
 
   Future<void> _loadQueue() async {
@@ -96,6 +108,8 @@ class AppState extends ChangeNotifier {
   }
 
   LatLng teamPosition(Team t) {
+    final live = liveTracks[t.id];
+    if (live != null && live.isNotEmpty) return live.last;
     final p = t.progress.clamp(0.0, 20.0);
     final i = p.floor();
     final f = p - i;
@@ -107,6 +121,8 @@ class AppState extends ChangeNotifier {
   }
 
   List<LatLng> teamTrack(Team t) {
+    final live = liveTracks[t.id];
+    if (live != null && live.isNotEmpty) return live;
     final pts = <LatLng>[];
     final upto = t.progress.floor().clamp(0, checkpoints.length - 1);
     for (int i = 0; i <= upto; i++) {
@@ -116,8 +132,17 @@ class AppState extends ChangeNotifier {
     return pts;
   }
 
-  void selectTeam(String? id) {
-    selectedTeamId = id;
+  void toggleTeamFilter(String id) {
+    if (selectedTeamIds.contains(id)) {
+      selectedTeamIds.remove(id);
+    } else {
+      selectedTeamIds.add(id);
+    }
+    notifyListeners();
+  }
+
+  void clearTeamFilter() {
+    selectedTeamIds.clear();
     notifyListeners();
   }
 
@@ -138,8 +163,10 @@ class AppState extends ChangeNotifier {
     if (!t.visits.contains(v)) t.visits.add(v);
     if (isArrival) {
       v.arrival = now;
+      activeCpTimers['${cpId}_$teamId'] = DateTime.now();
     } else {
       v.departure = now;
+      activeCpTimers.remove('${cpId}_$teamId');
     }
     if (comment != null && comment.isNotEmpty) v.comment = comment;
     t.progress = t.progress > (cpId - 1) ? t.progress : (cpId - 1).toDouble();
@@ -191,6 +218,29 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  Future<void> addTrackPoint({
+    required String teamId,
+    required String imei,
+    required double lat,
+    required double lng,
+  }) async {
+    logEntries.insert(
+        0, "$clockLabel — GPS [$teamId]: ${lat.toStringAsFixed(4)}, ${lng.toStringAsFixed(4)}");
+    pendingQueue.add({
+      'type': 'track',
+      'team_id': teamId,
+      'imei': imei,
+      'lat': lat,
+      'lng': lng,
+      'recorded_at': DateTime.now().toIso8601String(),
+    });
+    await _saveQueue();
+    notifyListeners();
+    if (AppConfig.isOnlineEnabled) {
+      await syncPending();
+    }
+  }
+
   Future<void> syncPending() async {
     if (!AppConfig.isOnlineEnabled || pendingQueue.isEmpty || syncing) return;
     syncing = true;
@@ -198,7 +248,11 @@ class AppState extends ChangeNotifier {
     final remaining = <Map<String, dynamic>>[];
     for (final item in pendingQueue) {
       try {
-        final table = item['type'] == 'night' ? 'nights' : 'visits';
+        final table = item['type'] == 'night'
+            ? 'nights'
+            : item['type'] == 'track'
+                ? 'tracks'
+                : 'visits';
         final body = Map<String, dynamic>.from(item)..remove('type');
         final res = await http.post(
           Uri.parse('${AppConfig.supabaseUrl}/rest/v1/$table'),
@@ -267,14 +321,44 @@ class AppState extends ChangeNotifier {
     _simTimer = null;
     teams = TokeData.seedTeams();
     raceMinutes = 9 * 60 + 40;
-    selectedTeamId = null;
+    selectedTeamIds.clear();
     logEntries = ["Демо сброшено к состоянию на вечер 03.03"];
     notifyListeners();
+  }
+
+  Future<void> fetchLiveFromSupabase() async {
+    if (!AppConfig.isOnlineEnabled) return;
+    try {
+      final res = await http.get(
+        Uri.parse(
+            '${AppConfig.supabaseUrl}/rest/v1/tracks?select=team_id,lat,lng&order=recorded_at.asc&limit=2000'),
+        headers: {
+          'apikey': AppConfig.supabaseAnonKey,
+          'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+        },
+      );
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        final List data = jsonDecode(res.body);
+        final map = <String, List<LatLng>>{};
+        for (final row in data) {
+          final tid = row['team_id'] as String?;
+          final lat = (row['lat'] as num?)?.toDouble();
+          final lng = (row['lng'] as num?)?.toDouble();
+          if (tid != null && lat != null && lng != null) {
+            map.putIfAbsent(tid, () => []).add(LatLng(lat, lng));
+          }
+        }
+        liveTracks = map;
+        notifyListeners();
+      }
+    } catch (_) {}
   }
 
   @override
   void dispose() {
     _simTimer?.cancel();
+    _liveTimer?.cancel();
+    _uiTickTimer?.cancel();
     super.dispose();
   }
 }

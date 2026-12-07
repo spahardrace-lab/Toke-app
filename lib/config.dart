@@ -1,8 +1,8 @@
 /// Конфигурация боевого режима (Supabase + PIN-коды судей по КП).
 /// Пока URL пустой — приложение работает в локальном демо-режиме.
 class AppConfig {
-  static const String supabaseUrl = '';
-  static const String supabaseAnonKey = '';
+  static const String supabaseUrl = 'https://lhxliaumdfrhvjgfmgpc.supabase.co';
+  static const String supabaseAnonKey = 'sb_publishable_hPJSqzNw_TvCHBQYHzf1YA_9qom2mvi';
 
   /// Мастер-PIN главного судьи (доступ ко всем КП)
   static const String masterJudgePin = '2025';

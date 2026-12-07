@@ -4,6 +4,7 @@ import 'screens/map_screen.dart';
 import 'screens/table_screen.dart';
 import 'screens/bars_screen.dart';
 import 'screens/judge_screen.dart';
+import 'screens/rider_screen.dart';
 
 void main() => runApp(const TokeApp());
 
@@ -39,6 +40,7 @@ class _TokeAppState extends State<TokeApp> {
             MapScreen(state: state),
             TableScreen(state: state),
             BarsScreen(state: state),
+            RiderScreen(state: state),
             JudgeScreen(state: state),
           ],
         ),
@@ -50,6 +52,7 @@ class _TokeAppState extends State<TokeApp> {
             BottomNavigationBarItem(icon: Icon(Icons.map), label: "Карта"),
             BottomNavigationBarItem(icon: Icon(Icons.table_chart), label: "Таблица"),
             BottomNavigationBarItem(icon: Icon(Icons.bar_chart), label: "Гистограмма"),
+            BottomNavigationBarItem(icon: Icon(Icons.my_location), label: "Гонщик"),
             BottomNavigationBarItem(icon: Icon(Icons.gavel), label: "Судья"),
           ],
         ),
