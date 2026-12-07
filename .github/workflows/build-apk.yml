@@ -28,10 +28,13 @@ jobs:
           [ -f lib/table_screen.dart ] && mv lib/table_screen.dart lib/screens/
           [ -f lib/bars_screen.dart ] && mv lib/bars_screen.dart lib/screens/
           [ -f lib/judge_screen.dart ] && mv lib/judge_screen.dart lib/screens/
-          sed -i 's/Icons.kite_surfing/Icons.kitesurfing/g' lib/screens/map_screen.dart
-          sed -i 's/initialValue:/value:/g' lib/screens/judge_screen.dart
+          [ -f lib/rider_screen.dart ] && mv lib/rider_screen.dart lib/screens/
       - run: flutter pub get
       - run: flutter create . --project-name toke_app --platforms=android
+      - name: Fix Kotlin version & GPS permissions
+        run: |
+          sed -i 's/1.7.10/1.9.24/g' android/settings.gradle android/build.gradle 2>/dev/null || true
+          sed -i 's/<application/<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"\/>\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"\/>\n    <application/' android/app/src/main/AndroidManifest.xml
       - run: flutter build apk --release
       - uses: actions/upload-artifact@v4
         with:
