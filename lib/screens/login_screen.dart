@@ -61,7 +61,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       style: TextStyle(
                           color: Colors.white,
                           fontSize: 30,
-                          fontWeight: FontWeight.black,
+                          fontWeight: FontWeight.w900,
                           letterSpacing: 1)),
                   const SizedBox(height: 4),
                   const Text("Trans-Onego Kite Enduro • 300 км • 26 КП",
