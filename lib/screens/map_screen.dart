@@ -183,15 +183,17 @@ class MapScreen extends StatelessWidget {
                     children: [
                       // fallbackUrl: автоматически переключается на резервный сервер
                       TileLayer(
-                          key: ValueKey(state.mapLayer),
-                          urlTemplate: kTileSources[state.mapLayer]!.urls.first,
-                          fallbackUrl:
-                              kTileSources[state.mapLayer]!.urls.length > 1
-                                  ? kTileSources[state.mapLayer]!.urls[1]
-                                  : null,
-                          maxZoom: kTileSources[state.mapLayer]!.maxZoom,
-                          userAgentPackageName: "ru.transonego.toke",
-                          errorTileCallback: (_, __, ___, ____) {}),
+                        key: ValueKey(state.mapLayer),
+                        urlTemplate: kTileSources[state.mapLayer]!.urls.first,
+                        fallbackUrl:
+                            kTileSources[state.mapLayer]!.urls.length > 1
+                                ? kTileSources[state.mapLayer]!.urls[1]
+                                : null,
+                        maxZoom:
+                            kTileSources[state.mapLayer]!.maxZoom.toDouble(),
+                        maxNativeZoom: kTileSources[state.mapLayer]!.maxZoom,
+                        userAgentPackageName: "ru.transonego.toke",
+                      ),
                       PolylineLayer(polylines: polylines),
                       MarkerLayer(markers: markers),
                     ],
@@ -293,3 +295,4 @@ class MapScreen extends StatelessWidget {
     );
   }
 }
+
