@@ -88,9 +88,15 @@ jobs:
               print('НЕ НАЙДЕНЫ ФАЙЛЫ (их нет в репозитории вообще):')
               for m in missing:
                   print('   ✗ ' + m)
+              print('')
+              print('Загрузите архив toke-repo-clean.zip и распакуйте его так,')
+              print('чтобы в репозитории была папка lib с подпапками:')
+              print('   lib/main.dart, lib/config.dart, lib/models/, lib/data/,')
+              print('   lib/state/, lib/screens/')
               print('=' * 70)
               raise SystemExit(1)
 
+          # убрать лишние плоские копии в корне lib (они уже скопированы на места)
           for junk in ['models.dart', 'toke_data.dart', 'app_state.dart',
                        'map_screen.dart', 'table_screen.dart', 'bars_screen.dart',
                        'judge_screen.dart', 'rider_screen.dart', 'settings_screen.dart',
@@ -116,22 +122,24 @@ jobs:
           python3 - <<'PY'
           import pathlib, sys
           checks = {
-            'pubspec.yaml': ['version: 1.5.0+6'],
-            'lib/main.dart': ['config.dart', 'SettingsScreen', 'appVersion'],
+            'pubspec.yaml': ['version: 1.8.2+12'],
+            'lib/main.dart': ['config.dart', 'AppRole.spectator', 'AnalyticsScreen', 'MyTeamScreen'],
             'lib/config.dart': ['appVersion', 'cpPins', 'supabaseUrl'],
             'lib/models/models.dart': ['String get title', 'stopMin', 'startNumber'],
             'lib/data/toke_data.dart': ['totalKm', 'static final List<Checkpoint> checkpoints'],
-            'lib/state/app_state.dart': ['remoteCpsCount', 'pullFromCloud', 'ackEvent',
+            'lib/state/app_state.dart': ['remoteCpsCount', 'pullFromCloud', 'ackEvent', 'checkVisit', 'undoLastVisit', 'liveClockLabel', 'enum AppRole', 'TeamStats', 'bestLegOwners', 'ForegroundNotificationConfig', 'resumeRiderIfNeeded', 'moscowNow', 'stampIso', 'zoneLooksWrong',
                                          'addCheckpoint', 'nextCp', 'startRiderTracking',
                                          'sentCount', 'kmFor', 'addTeam'],
             'lib/screens/map_screen.dart': ['kTileSources', 'fallbackUrl'],
-            'lib/screens/settings_screen.dart': ['remoteTeamsCount', 'pushDirectories'],
-            'lib/screens/judge_screen.dart': ['activeCpTimers', 'clearLog'],
+            'lib/screens/settings_screen.dart': ['remoteTeamsCount', 'pushDirectories', 'liveMode'],
+            'lib/screens/judge_screen.dart': ['activeCpTimers', 'clearLog', 'ПРИХОД'],
             'lib/screens/rider_screen.dart': ['startRiderTracking'],
             'lib/screens/table_screen.dart': ['showTeamSheet'],
             'lib/screens/bars_screen.dart': ['state.kmFor'],
             'lib/screens/cp_editor.dart': ['showCpSheet', 'deleteCheckpoint'],
             'lib/screens/team_editor.dart': ['showTeamSheet', 'updateTeam'],
+            'lib/screens/analytics_screen.dart': ['TeamStats', 'legsOf', 'bestLegOwners'],
+            'lib/screens/my_team_screen.dart': ['myTeam', 'nextCp'],
           }
           bad = []
           for f, marks in checks.items():
@@ -142,6 +150,15 @@ jobs:
               miss = [m for m in marks if m not in t]
               if miss: bad.append((f, 'нет: ' + ', '.join(miss)))
               else: print('OK   ' + f)
+          # лишние плоские копии
+          junk = ['lib/app_state.dart','lib/models.dart','lib/main_old.dart',
+                  'lib/map_screen.dart','lib/judge_screen.dart','lib/rider_screen.dart',
+                  'lib/table_screen.dart','lib/bars_screen.dart','lib/toke_data.dart']
+          for j in junk:
+              if pathlib.Path(j).exists():
+                  bad.append((j, 'ЛИШНЯЯ КОПИЯ в корне lib — удалить'))
+          if pathlib.Path('lib/2_v_lib').exists():
+              bad.append(('lib/2_v_lib', 'ЛИШНЯЯ ПАПКА-АРХИВ — удалить'))
           if bad:
               print('\n' + '='*70)
               print('СБОРКА ОСТАНОВЛЕНА: структура проекта не та.')
@@ -181,12 +198,21 @@ jobs:
           perms = ('<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>\n'
                    '    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>\n'
                    '    <uses-permission android:name="android.permission.INTERNET"/>\n'
-                   '    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>\n    ')
-          if 'ACCESS_FINE_LOCATION' not in s:
+                   '    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>\n'
+                   '    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION"/>\n'
+                   '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>\n'
+                   '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/>\n'
+                   '    <uses-permission android:name="android.permission.WAKE_LOCK"/>\n'
+                   '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n'
+                   '    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>\n    ')
+          if 'FOREGROUND_SERVICE_LOCATION' not in s:
               s = s.replace('<application', perms + '<application', 1)
+          # сам сервис GeolocatorLocationService плагин объявляет в своём манифесте,
+          # здесь нужны только разрешения
           p.write_text(s)
-          print('GPS-разрешения добавлены')
+          print('GPS-разрешения + foreground-сервис добавлены')
           PY
+          echo "== applicationId =="
           sed -i 's/applicationId "com.example.toke_app"/applicationId "ru.transonego.toke"/' android/app/build.gradle || true
 
       - name: Сборка APK
