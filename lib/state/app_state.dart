@@ -110,7 +110,7 @@ class AppState extends ChangeNotifier {
   Timer? _simTimer;
   bool get simulating => _simTimer != null;
 
-  MapLayerType mapLayer = MapLayerType.satellite;
+  MapLayerType mapLayer = MapLayerType.topo;
   bool judgeUnlocked = false;
 
   /// null = главный судья (все КП), иначе ID конкретного КП
@@ -300,6 +300,26 @@ class AppState extends ChangeNotifier {
 
   // ───────────────────────────── карта / слои ─────────────────────────────
 
+  /// Грубая оценка качества сети: последний опрос базы дольше 6 секунд.
+  bool _networkLooksSlow = false;
+
+  /// Слой выбирается сам: ночь — тёмная карта, слабая сеть — лёгкая «Схема»,
+  /// иначе — топо (лучше всего читается на воде и в лесу).
+  MapLayerType autoPickLayer() {
+    final h = moscowNow.hour;
+    if (h < 6 || h >= 21) return MapLayerType.dark;
+    if (_networkLooksSlow) return MapLayerType.osm;
+    return MapLayerType.topo;
+  }
+
+  /// Применить автоматический слой (вызывается после опроса базы и при старте).
+  void applyAutoLayer() {
+    final l = autoPickLayer();
+    if (l == mapLayer) return;
+    mapLayer = l;
+    notifyListeners();
+  }
+
   void setMapLayer(MapLayerType layer) {
     mapLayer = layer;
     notifyListeners();
@@ -322,6 +342,65 @@ class AppState extends ChangeNotifier {
       return true;
     }
     return false;
+  }
+
+  /// Вход по паролю для выбранной роли.
+  /// Возвращает null при успехе, иначе текст ошибки.
+  /// Зритель входит без пароля. Судья — по PIN своего КП (или мастер-PIN).
+  Future<String?> loginAs(AppRole r, String password) async {
+    final p = password.trim();
+    if (r == AppRole.spectator) {
+      await setRole(AppRole.spectator);
+      return null;
+    }
+    if (r == AppRole.staff) {
+      if (p != AppConfig.staffPassword && p != AppConfig.masterJudgePin) {
+        return 'Неверный пароль штаба';
+      }
+      judgeUnlocked = true;
+      judgeCpId = null;
+      await setRole(AppRole.staff);
+      return null;
+    }
+    if (r == AppRole.rider) {
+      if (p == AppConfig.riderPassword) {
+        await setRole(AppRole.rider);
+        return null;
+      }
+      return 'Неверный пароль гонщика';
+    }
+    // Судья КП: PIN конкретного КП или мастер-PIN
+    if (p == AppConfig.masterJudgePin) {
+      judgeUnlocked = true;
+      judgeCpId = null;
+      await setRole(AppRole.judge);
+      return null;
+    }
+    if (AppConfig.cpPins.containsKey(p)) {
+      judgeUnlocked = true;
+      judgeCpId = AppConfig.cpPins[p];
+      await setRole(AppRole.judge);
+      return null;
+    }
+    return 'Неверный PIN. Судья вводит PIN своего КП, мастер-PIN — только главный судья.';
+  }
+
+  /// Выход: сбрасывает роль и доступ, возвращает на экран входа.
+  Future<void> logout() async {
+    judgeUnlocked = false;
+    judgeCpId = null;
+    role = AppRole.spectator;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('toke_role_v1');
+    notifyListeners();
+  }
+
+  /// Была ли уже выполнена авторизация (иначе показываем экран входа).
+  bool get needsLogin => !_loggedIn;
+  bool _loggedIn = false;
+  void markLoggedIn() {
+    _loggedIn = true;
+    notifyListeners();
   }
 
   void lockJudge() {
@@ -681,6 +760,28 @@ class AppState extends ChangeNotifier {
     if (AppConfig.isOnlineEnabled) await syncPending();
   }
 
+  /// Снять сигнал SOS (маленькая кнопка, чтобы не нажать случайно).
+  Future<void> clearSos(String teamId) async {
+    final t = teams.where((e) => e.id == teamId).toList();
+    if (t.isEmpty) return;
+    t.first.status = "На дистанции";
+    logEntries.insert(0, "$liveClockLabel — ${t.first.title}: SOS СНЯТ");
+    _trimLog();
+    pendingQueue.add({
+      'team_id': teamId,
+      'cp_id': 0,
+      'kind': 4,
+      'time_label': liveClockLabel,
+      'comment': 'SOS снят',
+      'lat': null,
+      'lng': null,
+      'created_at': stampIso,
+    });
+    await _saveLocal();
+    notifyListeners();
+    if (AppConfig.isOnlineEnabled) await syncPending();
+  }
+
   /// Номер последней записи в базе — чтобы не забирать одно и то же дважды.
   int _lastEventId = 0;
 
@@ -964,6 +1065,7 @@ class AppState extends ChangeNotifier {
     if (!AppConfig.isOnlineEnabled) return;
     if (_pulling) return; // не накладываем опросы друг на друга
     _pulling = true;
+    final t0 = DateTime.now();
     try {
       // 1) GPS-треки — ТОЛЬКО новые точки (id больше курсора).
       //    Иначе каждые 15 секунд качались бы все 2000 точек заново (~150 КБ).
@@ -1088,6 +1190,10 @@ class AppState extends ChangeNotifier {
         }
       }
 
+      // если база отвечала дольше 6 секунд — сеть слабая, карту облегчаем
+      _networkLooksSlow =
+          DateTime.now().difference(t0).inSeconds > 6;
+      applyAutoLayer();
       notifyListeners();
       _pulling = false;
     } catch (e) {
@@ -1533,6 +1639,8 @@ class TeamStats {
   final double lastSeenHoursAgo;
   final String status;
   final bool isStale; // нет данных слишком долго — подозрение
+  /// Переходы с физически невозможной скоростью (> 40 км/ч) — ошибка отметки.
+  final List<String> suspiciousLegs;
   final double? etaHours; // прогноз до финиша, ч
 
   TeamStats({
@@ -1551,6 +1659,7 @@ class TeamStats {
     required this.lastSeenHoursAgo,
     required this.status,
     required this.isStale,
+    this.suspiciousLegs = const [],
     this.etaHours,
   });
 }
@@ -1607,7 +1716,13 @@ extension RaceAnalytics on AppState {
 
   /// Сводка по одной команде.
   TeamStats statsFor(Team t) {
-    final legs = legsOf(t);
+    final allLegs = legsOf(t);
+    // Потолок берём из AppConfig (55 км/ч): на этом уровне едут чемпионы мира.
+    // Выше — ошибка отметки (не тот КП или сбитое время): в среднюю не идёт,
+    // но показывается в тревогах.
+    final cap = AppConfig.maxRealisticSpeed.toDouble();
+    final suspicious = allLegs.where((l) => l.speed > cap).toList();
+    final legs = allLegs.where((l) => l.speed <= cap).toList();
     final moving = legs.fold<double>(0, (s, l) => s + l.hours);
     final kmOnLegs = legs.fold<double>(0, (s, l) => s + l.km);
     final avg = moving > 0 ? kmOnLegs / moving : 0.0;
@@ -1670,6 +1785,10 @@ extension RaceAnalytics on AppState {
       lastSeenHoursAgo: ago,
       status: t.status,
       isStale: ago > 3 && !t.status.startsWith("Финиш"),
+      suspiciousLegs: [
+        for (final l in suspicious)
+          '${l.fromName} → ${l.toName}: ${l.speed.toStringAsFixed(0)} км/ч',
+      ],
       etaHours: eta,
     );
   }
