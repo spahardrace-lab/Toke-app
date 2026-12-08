@@ -136,7 +136,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     for (final s in stats) {
       list.add(_bar(s.title, s.avgSpeed, 30,
           color: const Color(0xFF0E4A7A),
-          label: s.avgSpeed.toStringAsFixed(1)));
+          labelRight: s.avgSpeed.toStringAsFixed(1)));
     }
     list.add(const SizedBox(height: 14));
     list.add(_head("Лучший переход у команды"));

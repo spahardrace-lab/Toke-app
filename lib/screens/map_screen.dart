@@ -69,6 +69,11 @@ class MapScreen extends StatelessWidget {
       ? s.teams.where((t) => t.id == s.myTeamId)
       : s.teams;
 
+  /// Правка справочников доступна только в роли «Штаб».
+  void _denied(BuildContext ctx) => ScaffoldMessenger.of(ctx).showSnackBar(
+      const SnackBar(content: Text("Правка доступна только в роли «Штаб». "
+          "Сменить роль — кнопка 👤 в шапке.")));
+
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
