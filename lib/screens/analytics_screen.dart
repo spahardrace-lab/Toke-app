@@ -28,7 +28,10 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
       builder: (_, __) {
         final stats = state.teams.map((t) => state.statsFor(t)).toList()
           ..sort((a, b) => b.kmDone.compareTo(a.kmDone));
-        final alerts = stats.where((s) => s.isStale || s.status.contains('SOS')).toList();
+        final alerts = stats
+            .where((s) =>
+                s.isStale || s.status.contains('SOS') || s.suspiciousLegs.isNotEmpty)
+            .toList();
 
         return ListView(
           padding: const EdgeInsets.all(14),
@@ -289,10 +292,18 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                 s.status.contains('SOS') ? Icons.sos : Icons.hourglass_bottom,
                 color: s.status.contains('SOS') ? Colors.red : Colors.orange.shade900),
             title: Text(s.title, style: const TextStyle(fontWeight: FontWeight.bold)),
-            subtitle: Text(s.status.contains('SOS')
-                ? "🆘 Сигнал SOS — нужно связаться с командой"
-                : "Нет данных ${s.lastSeenHoursAgo.toStringAsFixed(1)} ч "
-                    "(последнее: ${s.lastSeen})"),
+            subtitle: Text(
+              [
+                if (s.status.contains('SOS'))
+                  "🆘 Сигнал SOS — нужно связаться с командой"
+                else if (s.isStale)
+                  "Нет данных ${s.lastSeenHoursAgo.toStringAsFixed(1)} ч "
+                      "(последнее: ${s.lastSeen})",
+                if (s.suspiciousLegs.isNotEmpty)
+                  "⚠ Ошибка отметки: ${s.suspiciousLegs.join('; ')} "
+                      "— проверьте приход/уход на этих КП",
+              ].join('\n'),
+            ),
             trailing: Text("${s.kmDone} км",
                 style: const TextStyle(fontWeight: FontWeight.bold)),
           ),
