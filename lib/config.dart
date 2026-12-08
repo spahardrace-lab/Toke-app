@@ -1,4 +1,5 @@
 /// Конфигурация боевого режима (Supabase + PIN-коды судей по КП).
+/// Пока URL пустой — приложение работает в локальном демо-режиме.
 class AppConfig {
   static const String supabaseUrl = 'https://lhxliaumdfrhvjgfmgpc.supabase.co';
   static const String supabaseAnonKey = 'sb_publishable_hPJSqzNw_TvCHBQYHzf1YA_9qom2mvi';
@@ -13,7 +14,7 @@ class AppConfig {
 
   /// Версия сборки — показывается в шапке приложения.
   /// Меняйте вместе с version в pubspec.yaml!
-  static const String appVersion = '1.5.0+6';
+  static const String appVersion = '1.8.2+12';
   static const String buildTag = 'Связь • 26 КП • команды из базы';
 
   /// Мастер-PIN главного судьи (доступ ко всем КП)

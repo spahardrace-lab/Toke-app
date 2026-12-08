@@ -129,6 +129,31 @@ class _RiderScreenState extends State<RiderScreen> {
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
+                color: Colors.blue.shade50,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: Colors.blue.shade200),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: const [
+                  Text("Можно убрать телефон в карман",
+                      style: TextStyle(fontWeight: FontWeight.bold)),
+                  SizedBox(height: 6),
+                  Text(
+                    "Трекер работает как фоновая служба: экран гаснет, "
+                    "приложение не засыпает и не выгружается.\n"
+                    "В шторке висит уведомление «TOKE • трекер включён» — "
+                    "это нормально, его не надо закрывать.\n"
+                    "Если телефон всё же перезагрузится — трекер включится сам.",
+                    style: TextStyle(fontSize: 12.5),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
                 color: tracking ? Colors.green.shade50 : Colors.grey.shade100,
                 borderRadius: BorderRadius.circular(8),
                 border: Border.all(

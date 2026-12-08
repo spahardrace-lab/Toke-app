@@ -129,6 +129,35 @@ class _JudgeScreenState extends State<JudgeScreen> {
                 ),
               ],
             ),
+            Row(children: [
+              Icon(state.liveMode ? Icons.shield : Icons.science,
+                  size: 16,
+                  color: state.liveMode ? Colors.green.shade700 : Colors.orange),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  state.liveMode
+                      ? "Боевой режим • МСК ${state.moscowNowFull}"
+                      : "ДЕМО • виртуальное время",
+                  style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      color: state.liveMode
+                          ? Colors.green.shade700
+                          : Colors.orange.shade900),
+                ),
+              ),
+              TextButton.icon(
+                onPressed: () => _editSteward(context, state),
+                icon: const Icon(Icons.badge, size: 16),
+                label: Text(
+                    state.stewardName.trim().isEmpty
+                        ? "Указать судью"
+                        : state.stewardName,
+                    style: const TextStyle(fontSize: 12)),
+              ),
+              ],
+            ),
             if (state.pendingQueue.isNotEmpty && AppConfig.isOnlineEnabled)
               Padding(
                 padding: const EdgeInsets.only(top: 6),
@@ -198,24 +227,70 @@ class _JudgeScreenState extends State<JudgeScreen> {
             const SizedBox(height: 14),
             Row(children: [
               Expanded(
-                  child: ElevatedButton.icon(
-                      onPressed: () => _act(true),
-                      icon: const Icon(Icons.check),
-                      label: const Text("Приход"))),
+                  child: SizedBox(
+                      height: 56,
+                      child: ElevatedButton.icon(
+                          onPressed: () => _act(true),
+                          icon: const Icon(Icons.check),
+                          label: const Text("Приход",
+                              style: TextStyle(fontSize: 18))))),
               const SizedBox(width: 10),
               Expanded(
-                  child: ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.blueGrey),
-                      onPressed: () => _act(false),
-                      icon: const Icon(Icons.flag),
-                      label: const Text("Уход"))),
+                  child: SizedBox(
+                      height: 56,
+                      child: ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                              backgroundColor: Colors.blueGrey),
+                          onPressed: () => _act(false),
+                          icon: const Icon(Icons.flag),
+                          label: const Text("Уход",
+                              style: TextStyle(fontSize: 18))))),
             ]),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+                onPressed: () => _actBoth(),
+                icon: const Icon(Icons.fast_forward),
+                label: const Text("Уже уехали: приход + уход")),
+            if (state.lastRecordInfo != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Row(children: [
+                  Expanded(
+                    child: Text("✔ Записано: ${state.lastRecordInfo}",
+                        style: TextStyle(
+                            fontSize: 12,
+                            color: Colors.green.shade800,
+                            fontWeight: FontWeight.w600)),
+                  ),
+                  TextButton.icon(
+                    onPressed: () async {
+                      final ok = await state.undoLastVisit();
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                          content: Text(ok
+                              ? "Отметка отменена"
+                              : "Отменять уже нечего")));
+                    },
+                    icon: const Icon(Icons.undo, size: 16),
+                    label: const Text("Отменить", style: TextStyle(fontSize: 12)),
+                  ),
+                ]),
+              ),
             const SizedBox(height: 10),
             OutlinedButton.icon(
-                onPressed: () {
+                onPressed: () async {
                   if (teamId == null) return;
-                  state.addNight(teamId!);
+                  final t = state.teams.firstWhere((e) => e.id == teamId);
+                  final ok = await _confirm(
+                    context,
+                    title: "Ночёвка",
+                    team: t.title,
+                    cp: "Точка на треке (без КП)",
+                    action: "Записать ночёвку",
+                  );
+                  if (!ok || !context.mounted) return;
+                  await state.addNight(teamId!);
+                  if (!context.mounted) return;
                   ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(content: Text("Ночёвка добавлена")));
                 },
@@ -254,8 +329,18 @@ class _JudgeScreenState extends State<JudgeScreen> {
                                 warn ? FontWeight.bold : FontWeight.normal),
                       ),
                       trailing: ElevatedButton(
-                        onPressed: () => state.addVisit(
-                            cpId: safeCpId, teamId: tid, isArrival: false),
+                        onPressed: () async {
+                          final ok = await _confirm(
+                            context,
+                            title: "Выпуск с КП",
+                            team: team.first.title,
+                            cp: "${safeCpId}. ${state.checkpoints.firstWhere((c) => c.id == safeCpId).name}",
+                            action: "Записать уход",
+                          );
+                          if (!ok || !context.mounted) return;
+                          await state.addVisit(
+                              cpId: safeCpId, teamId: tid, isArrival: false);
+                        },
                         child: const Text("Выпустить"),
                       ),
                     ),
@@ -285,30 +370,206 @@ class _JudgeScreenState extends State<JudgeScreen> {
   }
 
   void _quickArrive(int cpIdToUse) {
-    if (teamId == null) return;
-    widget.state.addVisit(
-        cpId: cpIdToUse,
-        teamId: teamId!,
-        isArrival: true,
-        comment: commentCtrl.text.trim());
-    commentCtrl.clear();
-    ScaffoldMessenger.of(context)
-        .showSnackBar(const SnackBar(content: Text("Приход записан")));
+    // быстрая кнопка идёт через тот же путь с подтверждением
+    _act(true);
   }
 
-  void _act(bool isArrival) {
+  int _targetCp() {
     final state = widget.state;
     final serviced = state.servicedCheckpoints;
-    final targetCp = state.judgeCpId ??
+    return state.judgeCpId ??
         (serviced.any((c) => c.id == cpId) ? cpId! : serviced.first.id);
+  }
+
+  Future<void> _act(bool isArrival) async {
+    final state = widget.state;
+    final targetCp = _targetCp();
     if (teamId == null) return;
-    state.addVisit(
+
+    // 1) жёсткая проверка: дубль / уход без прихода
+    final block = state.checkVisit(
+        cpId: targetCp, teamId: teamId!, isArrival: isArrival);
+    if (block != null) {
+      await _alert(context, "Запись невозможна", block);
+      return;
+    }
+
+    // 2) подтверждение с крупным номером команды и названием КП
+    final team = state.teams.firstWhere((e) => e.id == teamId);
+    final cp = state.checkpoints.firstWhere((c) => c.id == targetCp);
+    final warn = state.warnVisit(cpId: targetCp, teamId: teamId!);
+    final ok = await _confirm(
+      context,
+      title: isArrival ? "ПРИХОД" : "УХОД",
+      team: team.title,
+      cp: "${cp.id}. ${cp.name}",
+      action: isArrival ? "Записать приход" : "Записать уход",
+      warning: warn,
+    );
+    if (!ok || !context.mounted) return;
+
+    await state.addVisit(
         cpId: targetCp,
         teamId: teamId!,
         isArrival: isArrival,
         comment: commentCtrl.text.trim());
     commentCtrl.clear();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).clearSnackBars();
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        duration: const Duration(seconds: 4),
+        content: Text("✔ ${state.lastRecordInfo ?? ''}")));
+  }
+
+  Future<void> _actBoth() async {
+    final state = widget.state;
+    final targetCp = _targetCp();
+    if (teamId == null) return;
+    final team = state.teams.firstWhere((e) => e.id == teamId);
+    final cp = state.checkpoints.firstWhere((c) => c.id == targetCp);
+    final ok = await _confirm(
+      context,
+      title: "ПРИХОД + УХОД",
+      team: team.title,
+      cp: "${cp.id}. ${cp.name}",
+      action: "Записать оба времени",
+      warning: "Оба времени получат текущее время. "
+          "Если знаете точное время — записывайте по отдельности.",
+    );
+    if (!ok || !context.mounted) return;
+    await state.addVisitBoth(
+        cpId: targetCp, teamId: teamId!, comment: commentCtrl.text.trim());
+    commentCtrl.clear();
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(isArrival ? "Приход записан" : "Уход записан")));
+        SnackBar(content: Text("✔ ${state.lastRecordInfo ?? ''}")));
+  }
+
+  /// Крупное подтверждение: команда + КП + что именно пишем.
+  Future<bool> _confirm(
+    BuildContext context, {
+    required String title,
+    required String team,
+    required String cp,
+    required String action,
+    String? warning,
+  }) async {
+    final res = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: Text(title,
+            style: const TextStyle(
+                fontWeight: FontWeight.bold, color: Color(0xFF0E4A7A))),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text("Команда",
+                style: TextStyle(fontSize: 12, color: Colors.black54)),
+            Text(team,
+                style: const TextStyle(
+                    fontSize: 26, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 12),
+            const Text("Контрольный пункт",
+                style: TextStyle(fontSize: 12, color: Colors.black54)),
+            Text(cp,
+                style: const TextStyle(
+                    fontSize: 20, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 12),
+            Text(
+                widget.state.liveMode
+                    ? "${widget.state.moscowNowFull} МСК"
+                    : widget.state.liveClockLabel,
+                style: const TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF0E4A7A))),
+            const SizedBox(height: 4),
+            Text(
+                widget.state.liveMode
+                    ? "московское время"
+                    : "демо-время",
+                style: const TextStyle(fontSize: 12, color: Colors.black54)),
+            if (widget.state.zoneLooksWrong)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                    "⚠ Пояс телефона ${widget.state.deviceZoneLabel} — "
+                    "время всё равно пишется по Москве.",
+                    style: TextStyle(
+                        fontSize: 11.5,
+                        color: Colors.orange.shade900,
+                        fontWeight: FontWeight.w600)),
+              ),
+            if (warning != null) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                    color: Colors.orange.shade50,
+                    border: Border.all(color: Colors.orange)),
+                child: Text("⚠ $warning",
+                    style: TextStyle(
+                        fontSize: 13,
+                        color: Colors.orange.shade900,
+                        fontWeight: FontWeight.w600)),
+              ),
+            ],
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text("ОТМЕНА"),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(action.toUpperCase()),
+          ),
+        ],
+      ),
+    );
+    return res ?? false;
+  }
+
+  Future<void> _alert(BuildContext context, String title, String body) {
+    return showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title,
+            style: const TextStyle(
+                fontWeight: FontWeight.bold, color: Colors.red)),
+        content: Text(body, style: const TextStyle(fontSize: 15)),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text("Понятно")),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _editSteward(BuildContext context, AppState state) async {
+    final ctrl = TextEditingController(text: state.stewardName);
+    final res = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text("Кто судит?"),
+        content: TextField(
+          controller: ctrl,
+          decoration: const InputDecoration(
+              labelText: "Фамилия судьи / волонтёра",
+              border: OutlineInputBorder()),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text("Отмена")),
+          ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, ctrl.text),
+              child: const Text("Сохранить")),
+        ],
+      ),
+    );
+    if (res != null) await state.setSteward(res);
   }
 }

@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:geolocator_android/geolocator_android.dart';
 import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -64,6 +65,30 @@ class JudgeEvent {
                   : 'отметка';
 }
 
+/// Роль устройства: у каждой роли свой набор экранов и данных.
+enum AppRole { rider, judge, staff, spectator }
+
+extension AppRoleInfo on AppRole {
+  String get label => switch (this) {
+        AppRole.rider => 'Гонщик',
+        AppRole.judge => 'Судья КП',
+        AppRole.staff => 'Штаб',
+        AppRole.spectator => 'Зритель',
+      };
+  String get hint => switch (this) {
+        AppRole.rider => 'свой трек, КП, SOS',
+        AppRole.judge => 'отметки на своём КП',
+        AppRole.staff => 'всё: скорости, переходы, тревоги',
+        AppRole.spectator => 'общая картина без служебного',
+      };
+  IconData get icon => switch (this) {
+        AppRole.rider => Icons.my_location,
+        AppRole.judge => Icons.gavel,
+        AppRole.staff => Icons.dashboard,
+        AppRole.spectator => Icons.visibility,
+      };
+}
+
 /// Состояние приложения: команды, КП, журнал, симуляция,
 /// офлайн-очередь, двусторонняя синхронизация с Supabase и правки справочников.
 class AppState extends ChangeNotifier {
@@ -91,6 +116,20 @@ class AppState extends ChangeNotifier {
   /// null = главный судья (все КП), иначе ID конкретного КП
   int? judgeCpId;
 
+  /// Боевой режим: время берётся с реальных часов, симуляция запрещена.
+  bool liveMode = true;
+
+  /// Роль этого устройства. Меняет набор экранов и видимые данные.
+  AppRole role = AppRole.judge;
+
+  /// Для роли «Гонщик»: за какой командой закреплено устройство.
+  String? myTeamId;
+  /// Номер Волонтёра/Судьи — подпись каждой отметки (кто записал).
+  String stewardName = '';
+
+  /// Последняя запись судьи — для сообщения «Записано …» и отмены.
+  String? lastRecordInfo;
+
   List<Map<String, dynamic>> pendingQueue = [];
   bool syncing = false;
   String? lastSyncStatus;
@@ -101,9 +140,10 @@ class AppState extends ChangeNotifier {
   /// Курсор по id: забираем из базы только записи новее этого номера.
   int _tracksCursor = 0;
   int _eventsCursor = 0;
+  DateTime? _dirsFetchedAt;
   Timer? _liveTimer;
 
-  /// Активные таймеры на КП: ключ "cpId:teamId" -> время прихода
+  /// Активные таймеры на КП: ключ "cpId_teamId" -> время прихода
   Map<String, DateTime> activeCpTimers = {};
   Timer? _uiTickTimer;
 
@@ -117,6 +157,7 @@ class AppState extends ChangeNotifier {
 
   AppState() {
     _loadLocal();
+    _resumeLater();
     _uiTickTimer =
         Timer.periodic(const Duration(seconds: 1), (_) => notifyListeners());
     if (AppConfig.isOnlineEnabled) {
@@ -126,10 +167,24 @@ class AppState extends ChangeNotifier {
       _liveTimer = Timer.periodic(
           const Duration(seconds: AppConfig.pollSeconds),
           (_) => pullFromCloud());
+      // офлайн-очередь пробуем досылать чаще, чем опрашиваем базу
+      Timer.periodic(const Duration(seconds: 20), (_) {
+        if (pendingQueue.isNotEmpty) syncPending();
+      });
     }
   }
 
   // ───────────────────────── локальное хранилище ─────────────────────────
+
+  /// После запуска приложения: если трекер был включён — продолжаем писать.
+  Future<void> _resumeLater() async {
+    await Future.delayed(const Duration(seconds: 3));
+    final err = await resumeRiderIfNeeded();
+    if (err != null) {
+      lastSyncStatus = err;
+      notifyListeners();
+    }
+  }
 
   Future<void> _loadLocal() async {
     try {
@@ -158,6 +213,13 @@ class AppState extends ChangeNotifier {
       if (rawLog != null) {
         logEntries = List<String>.from(jsonDecode(rawLog));
       }
+      final roleRaw = prefs.getString('toke_role_v1');
+      role = AppRole.values.firstWhere((r) => r.name == roleRaw,
+          orElse: () => AppRole.judge);
+      myTeamId = prefs.getString('toke_my_team');
+      final mode = prefs.getString('toke_mode_v3');
+      liveMode = mode != 'demo';
+      stewardName = prefs.getString('toke_steward') ?? '';
       if (logEntries.isEmpty) {
         logEntries = [
           "Готово к работе. Журнал пока пуст — здесь будут приходы, уходы и SOS.",
@@ -172,7 +234,10 @@ class AppState extends ChangeNotifier {
   Future<void> _saveLocal() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('toke_pending_queue', jsonEncode(pendingQueue));
+      // снимок: очередь может пополниться прямо сейчас
+      await prefs.setString(
+          'toke_pending_queue',
+          jsonEncode(List<Map<String, dynamic>>.from(pendingQueue)));
       await prefs.setString(
           'toke_teams_v2', jsonEncode(teams.map(_teamToRow).toList()));
       await prefs.setString(
@@ -184,7 +249,10 @@ class AppState extends ChangeNotifier {
   Future<void> _saveQueue() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('toke_pending_queue', jsonEncode(pendingQueue));
+      // снимок: очередь может пополниться прямо сейчас
+      await prefs.setString(
+          'toke_pending_queue',
+          jsonEncode(List<Map<String, dynamic>>.from(pendingQueue)));
     } catch (_) {}
   }
 
@@ -265,6 +333,48 @@ class AppState extends ChangeNotifier {
   List<Checkpoint> get servicedCheckpoints =>
       checkpoints.where((c) => c.serviced).toList();
 
+  /// Сейчас по Москве (UTC+3) — независимо от часового пояса телефона
+  /// и от того, что в нём выставлено вручную.
+  DateTime get moscowNow => DateTime.now().toUtc().add(const Duration(hours: 3));
+
+  /// Время события для записи в базу и журнал.
+  /// В боевом режиме — реальное МОСКОВСКОЕ время, в демо — виртуальные часы гонки.
+  String get liveClockLabel {
+    if (!liveMode) return clockLabel;
+    final d = moscowNow;
+    return "${d.day.toString().padLeft(2, '0')}.${d.month.toString().padLeft(2, '0')} "
+        "${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}";
+  }
+
+  /// Метка времени для базы: ISO-8601 с явным смещением +03:00.
+  /// (moscowNow — это UTC, сдвинутый на 3 часа, поэтому «Z» заменяем на +03:00.)
+  String get stampIso =>
+      moscowNow.toIso8601String().replaceFirst('Z', '+03:00');
+
+  /// Полная проверка: МСК-время, секунды и расхождение с поясом телефона.
+  String get moscowNowFull {
+    final d = moscowNow;
+    return "${d.day.toString().padLeft(2, '0')}.${d.month.toString().padLeft(2, '0')} "
+        "${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}:"
+        "${d.second.toString().padLeft(2, '0')}";
+  }
+
+  /// Часовой пояс телефона — для предупреждения в настройках.
+  String get deviceZoneLabel {
+    final off = DateTime.now().timeZoneOffset;
+    final sign = off.isNegative ? '-' : '+';
+    final h = off.inHours.abs();
+    final m = off.inMinutes.abs() % 60;
+    return "UTC$sign$h${m > 0 ? ':${m.toString().padLeft(2, '0')}' : ''} "
+        "(${DateTime.now().timeZoneName})";
+  }
+
+  /// true, если пояс телефона не московский — тогда судье показываем предупреждение.
+  bool get zoneLooksWrong => DateTime.now().timeZoneOffset.inMinutes != 180;
+
+  /// Что показывать как «сейчас» в интерфейсе: МСК-время в боевом режиме.
+  String get nowLabel => liveMode ? liveClockLabel : clockLabel;
+
   String get clockLabel {
     final total = 10 * 60 + raceMinutes;
     final day = 3 + (total ~/ (24 * 60));
@@ -334,15 +444,87 @@ class AppState extends ChangeNotifier {
 
   // ───────────────────────── отметки судьи ─────────────────────────
 
+  /// Проверка перед записью: чего не хватает и что выглядит подозрительно.
+  /// Возвращает null, если записывать можно.
+  String? checkVisit({required int cpId, required String teamId, required bool isArrival}) {
+    final c = checkpoints.firstWhere((e) => e.id == cpId, orElse: () => checkpoints.first);
+    final t = teams.where((e) => e.id == teamId).toList();
+    if (t.isEmpty) return "Команда не выбрана.";
+    final team = t.first;
+    Visit? v;
+    for (final x in team.visits) {
+      if (x.cpId == cpId) v = x;
+    }
+    if (isArrival) {
+      if (v?.arrival != null) {
+        return "ПОВТОР: у команды ${team.title} приход на КП ${c.name} "
+            "уже записан в ${v!.arrival}.";
+      }
+    } else {
+      if (v?.arrival == null) {
+        return "Команда ${team.title} ещё не отмечена на приход в КП ${c.name}. "
+            "Сначала «Приход».";
+      }
+      if (v?.departure != null) {
+        return "ПОВТОР: уход команды ${team.title} с КП ${c.name} "
+            "уже записан в ${v!.departure}.";
+      }
+    }
+    return null;
+  }
+
+  /// Мягкое предупреждение (записать можно, но судья должен подтвердить).
+  String? warnVisit({required int cpId, required String teamId}) {
+    final t = teams.where((e) => e.id == teamId).toList();
+    if (t.isEmpty) return null;
+    final c = checkpoints.firstWhere((e) => e.id == cpId, orElse: () => checkpoints.first);
+    if (t.first.status.startsWith("Финиш") && cpId != checkpoints.last.id) {
+      return "Команда ${t.first.title} уже на финише, а отметка ставится на КП ${c.name}.";
+    }
+    return null;
+  }
+
+  /// «Приход + уход» одним действием — когда команда уже уехала.
+  Future<void> addVisitBoth({required int cpId, required String teamId, String? comment}) async {
+    final block = checkVisit(cpId: cpId, teamId: teamId, isArrival: true);
+    if (block == null) {
+      await addVisit(cpId: cpId, teamId: teamId, isArrival: true, comment: comment);
+    }
+    await addVisit(cpId: cpId, teamId: teamId, isArrival: false, comment: comment);
+  }
+
+  /// Сколько команд не закрыли приход на этом КП (для предупреждения судье).
+  int openArrivalsCount(int cpId) {
+    var n = 0;
+    for (final t in teams) {
+      Visit? v;
+      for (final x in t.visits) {
+        if (x.cpId == cpId) v = x;
+      }
+      if (v?.arrival != null && v?.departure == null) n++;
+    }
+    return n;
+  }
+
   Future<void> addVisit({
     required int cpId,
     required String teamId,
     required bool isArrival,
     String? comment,
   }) async {
+    final problem = checkVisit(cpId: cpId, teamId: teamId, isArrival: isArrival);
+    if (problem != null) {
+      lastSyncStatus = problem;
+      logEntries.insert(0, "$liveClockLabel — ОТКАЗ: $problem");
+      _trimLog();
+      notifyListeners();
+      return;
+    }
+
     final t = teams.firstWhere((e) => e.id == teamId);
     final c = checkpoints.firstWhere((e) => e.id == cpId);
-    final now = clockLabel;
+    final now = liveClockLabel;
+    final who = stewardName.trim().isEmpty ? '' : ' • ${stewardName.trim()}';
     Visit? v;
     for (final x in t.visits) {
       if (x.cpId == cpId) v = x;
@@ -364,8 +546,10 @@ class AppState extends ChangeNotifier {
       t.status = "Финиш ✅";
     }
 
+    lastRecordInfo = "$now — ${t.title}, КП ${c.name}: "
+        "${isArrival ? 'приход' : 'уход'}$who";
     logEntries.insert(0,
-        "$now — ${t.title}: ${isArrival ? 'приход' : 'уход'} на КП ${c.name}${comment != null && comment.isNotEmpty ? ' • $comment' : ''}");
+        "$now — ${t.title}: ${isArrival ? 'приход' : 'уход'} на КП ${c.name}$who${comment != null && comment.isNotEmpty ? ' • $comment' : ''}");
     _trimLog();
 
     pendingQueue.add({
@@ -376,11 +560,48 @@ class AppState extends ChangeNotifier {
       'comment': comment ?? '',
       'lat': c.lat,
       'lng': c.lng,
-      'created_at': DateTime.now().toIso8601String(),
+      'created_at': stampIso,
     });
     await _saveLocal();
     notifyListeners();
     if (AppConfig.isOnlineEnabled) await syncPending();
+  }
+
+  /// Отменить последнюю свою отметку (в течение 2 минут, только в боевом режиме).
+  Future<bool> undoLastVisit() async {
+    final info = lastRecordInfo;
+    if (info == null) return false;
+    // ищем самую свежую отметку в очереди — её и откатываем
+    for (var i = pendingQueue.length - 1; i >= 0; i--) {
+      final q = pendingQueue[i];
+      final kind = (q['kind'] as num?)?.toInt() ?? -1;
+      if (kind != 0 && kind != 1) continue;
+      final cpId = (q['cp_id'] as num?)?.toInt() ?? 0;
+      final teamId = (q['team_id'] ?? '').toString();
+      final t = teams.where((e) => e.id == teamId).toList();
+      if (t.isEmpty) continue;
+      Visit? v;
+      for (final x in t.first.visits) {
+        if (x.cpId == cpId) v = x;
+      }
+      if (v != null) {
+        if (kind == 0) {
+          v.arrival = null;
+          activeCpTimers.remove('${cpId}_$teamId');
+        } else {
+          v.departure = null;
+        }
+      }
+      pendingQueue.removeAt(i);
+      lastRecordInfo = null;
+      logEntries.insert(0, "$liveClockLabel — ОТМЕНА: ${q['time_label']} "
+          "${t.first.title}, КП $cpId");
+      _trimLog();
+      await _saveLocal();
+      notifyListeners();
+      return true;
+    }
+    return false;
   }
 
   Future<void> addNight(String teamId) async {
@@ -388,22 +609,22 @@ class AppState extends ChangeNotifier {
     final pos = teamPosition(t);
     t.nights.add(NightStop(
       position: pos,
-      arrival: clockLabel,
+      arrival: liveClockLabel,
       departure: "—",
       label: "Ночёвка ${t.nights.length + 1}",
     ));
-    logEntries.insert(0, "$clockLabel — ${t.title}: ночёвка (точка на треке)");
+    logEntries.insert(0, "$liveClockLabel — ${t.title}: ночёвка (точка на треке)");
     _trimLog();
 
     pendingQueue.add({
       'team_id': teamId,
       'cp_id': 0,
       'kind': 2,
-      'time_label': clockLabel,
+      'time_label': liveClockLabel,
       'comment': 'ночёвка',
       'lat': pos.latitude,
       'lng': pos.longitude,
-      'created_at': DateTime.now().toIso8601String(),
+      'created_at': stampIso,
     });
     await _saveLocal();
     notifyListeners();
@@ -420,12 +641,12 @@ class AppState extends ChangeNotifier {
       'team_id': teamId,
       'cp_id': 0,
       'kind': 5, // GPS-точка
-      'time_label': clockLabel,
+      'time_label': liveClockLabel,
       'comment': '',
       'lat': lat,
       'lng': lng,
       'imei': imei,
-      'created_at': DateTime.now().toIso8601String(),
+      'created_at': stampIso,
     });
     // Локально сразу показываем трек, чтобы не ждать облака
     liveTracks.putIfAbsent(teamId, () => []).add(LatLng(lat, lng));
@@ -442,18 +663,18 @@ class AppState extends ChangeNotifier {
     final t = teams.firstWhere((e) => e.id == teamId);
     final msg = "🆘 SOS! ${t.title}";
     logEntries.insert(0,
-        "$clockLabel — $msg (${lat.toStringAsFixed(5)}, ${lng.toStringAsFixed(5)})");
+        "$liveClockLabel — $msg (${lat.toStringAsFixed(5)}, ${lng.toStringAsFixed(5)})");
     _trimLog();
     t.status = "🆘 SOS!";
     pendingQueue.add({
       'team_id': teamId,
       'cp_id': 0,
       'kind': 3,
-      'time_label': clockLabel,
+      'time_label': liveClockLabel,
       'comment': msg,
       'lat': lat,
       'lng': lng,
-      'created_at': DateTime.now().toIso8601String(),
+      'created_at': stampIso,
     });
     await _saveLocal();
     notifyListeners();
@@ -654,6 +875,45 @@ class AppState extends ChangeNotifier {
     return h;
   }
 
+
+  // ─────────────── сетевые запросы с повтором (обрывы связи) ───────────────
+  // На мобильной сети соединение часто рвётся (errno 103 / ECONNABORTED),
+  // поэтому каждый запрос повторяем до 3 раз с нарастающей паузой.
+
+  Future<http.Response?> _sendWithRetry(
+    Future<http.Response> Function() run, {
+    int attempts = 3,
+  }) async {
+    Object? lastErr;
+    for (var i = 1; i <= attempts; i++) {
+      try {
+        final res = await run().timeout(const Duration(seconds: 20));
+        if (res.statusCode < 500) return res; // 4xx повторять бессмысленно
+        lastErr = 'HTTP ${res.statusCode}';
+      } catch (e) {
+        lastErr = e;
+      }
+      if (i < attempts) {
+        await Future.delayed(Duration(milliseconds: 400 * i));
+      }
+    }
+    networkError = lastErr.toString();
+    return null;
+  }
+
+  Future<http.Response?> _get(String url) =>
+      _sendWithRetry(() => http.get(Uri.parse(url), headers: _supabaseHeaders()));
+
+  Future<http.Response?> _post(String url, Map<String, dynamic> body) =>
+      _sendWithRetry(() => http.post(
+            Uri.parse(url),
+            headers: _supabaseHeaders(json: true),
+            body: jsonEncode(body),
+          ));
+
+  /// Последняя сетевая ошибка (для вкладки «Связь»)
+  String? networkError;
+
   String get _eventsUrl => '${AppConfig.supabaseUrl}/rest/v1/events';
   String get _teamsUrl => '${AppConfig.supabaseUrl}/rest/v1/teams';
   String get _cpsUrl => '${AppConfig.supabaseUrl}/rest/v1/checkpoints';
@@ -662,27 +922,29 @@ class AppState extends ChangeNotifier {
     if (!AppConfig.isOnlineEnabled || pendingQueue.isEmpty || syncing) return;
     syncing = true;
     notifyListeners();
-    final remaining = <Map<String, dynamic>>[];
     String? lastErr;
-    for (final item in pendingQueue) {
-      try {
-        final res = await http.post(
-          Uri.parse(_eventsUrl),
-          headers: _supabaseHeaders(json: true),
-          body: jsonEncode(item),
-        );
-        if (res.statusCode < 200 || res.statusCode >= 300) {
-          remaining.add(item);
-          lastErr = 'HTTP ${res.statusCode}: ${res.body}';
-        } else {
-          sentCount++;
-        }
-      } catch (e) {
-        remaining.add(item);
-        lastErr = 'Сеть: $e';
+    // СНИМОК очереди: пока идёт await, судья может добавить новую отметку.
+    // Раньше цикл шёл прямо по pendingQueue и падал с
+    // «Concurrent modification during iteration». Теперь итерируем по копии,
+    // а из очереди убираем только реально отправленные записи.
+    final snapshot = List<Map<String, dynamic>>.from(pendingQueue);
+    final batch = snapshot.take(60).toList();
+    final sent = <Map<String, dynamic>>{};
+    for (final item in batch) {
+      final res = await _post(_eventsUrl, item);
+      if (res == null) {
+        lastErr = networkError;
+      } else if (res.statusCode < 200 || res.statusCode >= 300) {
+        lastErr = 'HTTP ${res.statusCode}: ${res.body}';
+      } else {
+        sent.add(item);
+        sentCount++;
       }
     }
-    pendingQueue = remaining;
+    // удаляем по одной записи — новые, добавленные во время отправки, остаются
+    for (final item in sent) {
+      pendingQueue.remove(item);
+    }
     await _saveQueue();
     syncing = false;
     if (pendingQueue.isEmpty) {
@@ -696,17 +958,20 @@ class AppState extends ChangeNotifier {
   }
 
   /// Забираем из облака: треки, отметки других судей, состав команд, КП.
+  bool _pulling = false;
+
   Future<void> pullFromCloud() async {
     if (!AppConfig.isOnlineEnabled) return;
+    if (_pulling) return; // не накладываем опросы друг на друга
+    _pulling = true;
     try {
       // 1) GPS-треки — ТОЛЬКО новые точки (id больше курсора).
       //    Иначе каждые 15 секунд качались бы все 2000 точек заново (~150 КБ).
-      final resTracks = await http.get(
-        Uri.parse('$_eventsUrl?select=id,team_id,lat,lng&kind=eq.5'
-            '&id=gt.$_tracksCursor&order=id.asc&limit=500'),
-        headers: _supabaseHeaders(),
-      );
-      if (resTracks.statusCode >= 200 && resTracks.statusCode < 300) {
+      final resTracks = await _get('$_eventsUrl?select=id,team_id,lat,lng&kind=eq.5'
+          '&id=gt.$_tracksCursor&order=id.asc&limit=500');
+      if (resTracks != null &&
+          resTracks.statusCode >= 200 &&
+          resTracks.statusCode < 300) {
         final List data = jsonDecode(resTracks.body);
         for (final row in data.cast<Map<String, dynamic>>()) {
           final id = (row['id'] as num?)?.toInt() ?? 0;
@@ -716,6 +981,7 @@ class AppState extends ChangeNotifier {
           if (id > _tracksCursor) _tracksCursor = id;
           if (tid != null && lat != null && lng != null) {
             final list = liveTracks.putIfAbsent(tid, () => []);
+            if (list.length > 3000) list.removeRange(0, list.length - 3000);
             // не дублируем одну и ту же точку
             if (list.isEmpty ||
                 list.last.latitude != lat ||
@@ -728,18 +994,23 @@ class AppState extends ChangeNotifier {
       }
 
       // 2) Отметки судей и SOS
-      final resEvents = await http.get(
-        Uri.parse('$_eventsUrl?select=*&kind=in.(0,1,2,3,4)'
-            '&id=gt.$_eventsCursor&order=id.asc&limit=100'),
-        headers: _supabaseHeaders(),
-      );
-      if (resEvents.statusCode >= 200 && resEvents.statusCode < 300) {
+      final resEvents = await _get('$_eventsUrl'
+          '?select=id,team_id,cp_id,kind,time_label,comment,lat,lng,created_at'
+          '&kind=in.(0,1,2,3,4)&id=gt.$_eventsCursor&order=id.asc&limit=100');
+      if (resEvents != null &&
+          resEvents.statusCode >= 200 &&
+          resEvents.statusCode < 300) {
         final List data = jsonDecode(resEvents.body);
         final events = data
             .cast<Map<String, dynamic>>()
             .map(JudgeEvent.fromRow)
             .toList();
-        incomingEvents = events;
+        // накапливаем, а не затираем: журнал приёма не должен «мигать»
+        final known = incomingEvents.map((e) => e.id).toSet();
+        incomingEvents = [
+          ...events.where((e) => !known.contains(e.id)),
+          ...incomingEvents,
+        ].take(200).toList();
         lastIncomingAt = DateTime.now();
         receivedCount += events.length;
         for (final e in events) {
@@ -750,15 +1021,30 @@ class AppState extends ChangeNotifier {
             .map((e) => e.id ?? 0)
             .fold<int>(0, (a, b) => a > b ? a : b);
         if (maxId > _lastEventId) _lastEventId = maxId;
-        _applyRemote(events);
+        try {
+          _applyRemote(events);
+        } catch (e) {
+          // одна кривая запись не должна ломать весь приём
+          logEntries.insert(0, "$liveClockLabel — пропущена запись из базы: $e");
+          _trimLog();
+        }
       }
 
-      // 3) Состав команд (если главный судья вёл его на другом телефоне)
-      final resTeams = await http.get(
-        Uri.parse('$_teamsUrl?select=*'),
-        headers: _supabaseHeaders(),
-      );
-      if (resTeams.statusCode >= 200 && resTeams.statusCode < 300) {
+      // 3) Дальше справочники — не чаще раза в 10 минут (экономия запросов)
+      final now = DateTime.now();
+      if (_dirsFetchedAt != null &&
+          now.difference(_dirsFetchedAt!).inMinutes < 10) {
+        _pulling = false; // важно: иначе опрос заблокируется навсегда
+        notifyListeners();
+        return;
+      }
+      _dirsFetchedAt = now;
+
+      // 3а) Состав команд
+      final resTeams = await _get('$_teamsUrl?select=*');
+      if (resTeams != null &&
+          resTeams.statusCode >= 200 &&
+          resTeams.statusCode < 300) {
         final List data = jsonDecode(resTeams.body);
         remoteTeamsCount = data.length;
         for (final row in data.cast<Map<String, dynamic>>()) {
@@ -778,25 +1064,40 @@ class AppState extends ChangeNotifier {
       }
 
       // 4) Справочник КП (если его правили на другом телефоне)
-      final resCps = await http.get(
-        Uri.parse('$_cpsUrl?select=*'),
-        headers: _supabaseHeaders(),
-      );
-      if (resCps.statusCode >= 200 && resCps.statusCode < 300) {
+      final resCps = await _get('$_cpsUrl?select=*');
+      if (resCps != null &&
+          resCps.statusCode >= 200 &&
+          resCps.statusCode < 300) {
         final List data = jsonDecode(resCps.body);
         remoteCpsCount = data.length;
-        if (data.isNotEmpty) {
-          checkpoints = data
+        if (data.isNotEmpty && canEdit) {
+          // справочник КП перезаписываем только у штаба —
+          // у судьи и гонщика остаётся локальная копия с его прогрессом
+          final local = {for (final c in checkpoints) c.id: c};
+          final fresh = data
               .cast<Map<String, dynamic>>()
               .map(_cpFromRow)
               .toList()
             ..sort((a, b) => a.km.compareTo(b.km));
+          // сохраняем локальные пометки «есть судья», если их не прислали
+          for (final c in fresh) {
+            final l = local[c.id];
+            if (l != null && c.serviced == false && l.serviced) c.serviced = true;
+          }
+          checkpoints = fresh;
         }
       }
 
       notifyListeners();
+      _pulling = false;
     } catch (e) {
-      lastSyncStatus = 'Приём: $e';
+      _pulling = false;
+      final msg = e.toString();
+      lastSyncStatus = msg.contains('SocketException') ||
+              msg.contains('ClientException') ||
+              msg.contains('TimeoutException')
+          ? 'Нет связи с базой. Записи сохранены и уйдут сами.'
+          : 'Приём: $msg';
       notifyListeners();
     }
   }
@@ -878,33 +1179,44 @@ class AppState extends ChangeNotifier {
     syncing = true;
     notifyListeners();
     String? err;
-    for (final t in teams) {
+    // снимок: состав команд может измениться во время отправки
+    final teamSnap = List<Team>.from(teams);
+    for (final t in teamSnap) {
       try {
-        final res = await http.post(
-          Uri.parse('$_teamsUrl?on_conflict=id'),
-          headers: {..._supabaseHeaders(json: true), 'Prefer': 'resolution=merge-duplicates'},
-          body: jsonEncode(_teamToRow(t)),
-        );
-        if (res.statusCode >= 300) err = 'команды HTTP ${res.statusCode}';
+        final res = await _sendWithRetry(() => http.post(
+              Uri.parse('$_teamsUrl?on_conflict=id'),
+              headers: {
+                ..._supabaseHeaders(json: true),
+                'Prefer': 'resolution=merge-duplicates'
+              },
+              body: jsonEncode(_teamToRow(t)),
+            ));
+        if (res == null) err = networkError;
+        else if (res.statusCode >= 300) err = 'команды HTTP ${res.statusCode}';
       } catch (e) {
         err = 'команды: $e';
       }
     }
-    for (final c in checkpoints) {
+    final cpSnap = List<Checkpoint>.from(checkpoints);
+    for (final c in cpSnap) {
       try {
-        final res = await http.post(
-          Uri.parse('$_cpsUrl?on_conflict=id'),
-          headers: {..._supabaseHeaders(json: true), 'Prefer': 'resolution=merge-duplicates'},
-          body: jsonEncode(_cpToRow(c)),
-        );
-        if (res.statusCode >= 300) err = 'КП HTTP ${res.statusCode}';
+        final res = await _sendWithRetry(() => http.post(
+              Uri.parse('$_cpsUrl?on_conflict=id'),
+              headers: {
+                ..._supabaseHeaders(json: true),
+                'Prefer': 'resolution=merge-duplicates'
+              },
+              body: jsonEncode(_cpToRow(c)),
+            ));
+        if (res == null) err = networkError;
+        else if (res.statusCode >= 300) err = 'КП HTTP ${res.statusCode}';
       } catch (e) {
         err = 'КП: $e';
       }
     }
     syncing = false;
     lastSyncStatus = err == null
-        ? 'Справочники загружены ✅ (${teams.length} команд, ${checkpoints.length} КП)'
+        ? 'Справочники загружены ✅ (${teamSnap.length} команд, ${cpSnap.length} КП)'
         : 'Ошибка: $err';
     logEntries.insert(0, "$clockLabel — $lastSyncStatus");
     _trimLog();
@@ -914,6 +1226,11 @@ class AppState extends ChangeNotifier {
   // ───────────────────────────── симуляция ─────────────────────────────
 
   void toggleSimulation() {
+    if (liveMode) {
+      lastSyncStatus = 'Тест-режим выключен: идёт боевая гонка.';
+      notifyListeners();
+      return;
+    }
     if (_simTimer != null) {
       _simTimer!.cancel();
       _simTimer = null;
@@ -951,7 +1268,67 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> setMode({required bool live}) async {
+    liveMode = live;
+    if (live) {
+      _simTimer?.cancel();
+      _simTimer = null;
+    }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('toke_mode_v3', live ? 'live' : 'demo');
+    logEntries.insert(0,
+        "$liveClockLabel — режим: ${live ? 'БОЕВОЙ (реальное время)' : 'демо (виртуальное время)'}");
+    _trimLog();
+    notifyListeners();
+  }
+
+  Future<void> setRole(AppRole r) async {
+    role = r;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('toke_role_v1', r.name);
+    logEntries.insert(0, "$liveClockLabel — роль устройства: ${r.label}");
+    _trimLog();
+    notifyListeners();
+  }
+
+  Future<void> setMyTeam(String? id) async {
+    myTeamId = id;
+    final prefs = await SharedPreferences.getInstance();
+    if (id == null) {
+      await prefs.remove('toke_my_team');
+    } else {
+      await prefs.setString('toke_my_team', id);
+    }
+    notifyListeners();
+  }
+
+  /// Правка справочников — только штаб.
+  bool get canEdit => role == AppRole.staff;
+
+  /// Видит ли устройство служебные данные (скорости, переходы, журнал отметок).
+  bool get seesStaffData => role == AppRole.staff;
+
+  /// Своя команда (для роли «Гонщик»); null, если не выбрана.
+  Team? get myTeam {
+    final id = myTeamId;
+    if (id == null) return null;
+    final found = teams.where((t) => t.id == id).toList();
+    return found.isEmpty ? null : found.first;
+  }
+
+  Future<void> setSteward(String name) async {
+    stewardName = name.trim();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('toke_steward', stewardName);
+    notifyListeners();
+  }
+
   void resetDemo() {
+    if (liveMode) {
+      lastSyncStatus = 'Сброс и симуляция доступны только в демо-режиме.';
+      notifyListeners();
+      return;
+    }
     _simTimer?.cancel();
     _simTimer = null;
     teams = TokeData.seedTeams();
@@ -966,6 +1343,11 @@ class AppState extends ChangeNotifier {
 
   Timer? _riderTimer;
 
+  /// Трекер с фоновым сервисом: телефон можно убрать в карман,
+  /// экран гаснет — точки всё равно пишутся и уходят в базу.
+  StreamSubscription<Position>? _posSub;
+  DateTime? _lastPointAt;
+
   Future<String?> startRiderTracking(
       {required String teamId, required String imei}) async {
     LocationPermission perm = await Geolocator.checkPermission();
@@ -976,29 +1358,113 @@ class AppState extends ChangeNotifier {
         perm == LocationPermission.deniedForever) {
       return "Нет разрешения на GPS — включите геолокацию для приложения";
     }
+    if (!await Geolocator.isLocationServiceEnabled()) {
+      return "Геолокация выключена в самом телефоне (шторка → «Геопозиция»)";
+    }
+
     riderTeamId = teamId;
     riderImei = imei;
     riderTracking = true;
     riderPoints = 0;
     notifyListeners();
+    await _saveRiderState();
+
+    // первый фикс сразу — чтобы команда появилась на карте
     await _recordRiderPoint();
-    _riderTimer = Timer.periodic(
-        const Duration(seconds: AppConfig.riderIntervalSeconds),
-        (_) => _recordRiderPoint());
+
+    // поток позиций с foreground-сервисом: Android не «убивает» приложение
+    final settings = AndroidSettings(
+      accuracy: LocationAccuracy.high,
+      distanceFilter: 15, // метров: лишние дрожания GPS не пишем
+      intervalDuration: Duration(seconds: AppConfig.riderIntervalSeconds),
+      foregroundNotificationConfig: const ForegroundNotificationConfig(
+        notificationTitle: "TOKE • трекер включён",
+        notificationText: "Ваше положение передаётся в штаб. Не выключайте трекер.",
+        notificationChannelName: "Трекер гонщика",
+        enableWakeLock: true,
+        enableWifiLock: true,
+        setOngoing: true,
+      ),
+    );
+    await _posSub?.cancel();
+    _posSub = Geolocator.getPositionStream(locationSettings: settings)
+        .listen((pos) async {
+      final now = DateTime.now();
+      if (_lastPointAt != null &&
+          now.difference(_lastPointAt!).inSeconds < AppConfig.riderIntervalSeconds - 3) {
+        return; // не чаще заданного интервала
+      }
+      _lastPointAt = now;
+      riderLastLat = pos.latitude;
+      riderLastLng = pos.longitude;
+      riderPoints++;
+      notifyListeners();
+      await addTrackPoint(
+        teamId: riderTeamId,
+        imei: riderImei,
+        lat: pos.latitude,
+        lng: pos.longitude,
+      );
+    }, onError: (e) {
+      logEntries.insert(0, "$liveClockLabel — GPS: ошибка $e");
+      _trimLog();
+      notifyListeners();
+    });
+
+    // страховка: если поток молчит (телефон в кармане, экран спит) —
+    // раз в 2 минуты спрашиваем позицию напрямую
+    _riderTimer = Timer.periodic(const Duration(minutes: 2), (_) async {
+      if (_lastPointAt != null &&
+          DateTime.now().difference(_lastPointAt!).inMinutes < 2) {
+        return;
+      }
+      await _recordRiderPoint();
+    });
     return null;
   }
 
-  void stopRiderTracking() {
+  Future<void> stopRiderTracking() async {
     _riderTimer?.cancel();
     _riderTimer = null;
+    await _posSub?.cancel();
+    _posSub = null;
     riderTracking = false;
+    await _saveRiderState();
     notifyListeners();
+  }
+
+  /// Запомнить, что трекер был включён — чтобы после перезапуска
+  /// приложение само продолжило писать трек.
+  Future<void> _saveRiderState() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('toke_rider_on', riderTracking);
+    if (riderTracking) {
+      await prefs.setString('toke_rider_team', riderTeamId);
+      await prefs.setString('toke_rider_imei', riderImei);
+    }
+  }
+
+  /// Вызывается при запуске приложения: если трекер был включён — включаем снова.
+  Future<String?> resumeRiderIfNeeded() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getBool('toke_rider_on') != true) return null;
+    final teamId = prefs.getString('toke_rider_team') ?? '';
+    final imei = prefs.getString('toke_rider_imei') ?? '';
+    if (teamId.isEmpty) return null;
+    final perm = await Geolocator.checkPermission();
+    if (perm == LocationPermission.denied ||
+        perm == LocationPermission.deniedForever) {
+      return "Трекер был включён, но GPS-разрешение отозвано";
+    }
+    return startRiderTracking(teamId: teamId, imei: imei);
   }
 
   Future<void> _recordRiderPoint() async {
     try {
       final pos = await Geolocator.getCurrentPosition(
-          desiredAccuracy: LocationAccuracy.high);
+          desiredAccuracy: LocationAccuracy.high,
+          timeLimit: const Duration(seconds: 25));
+      _lastPointAt = DateTime.now();
       riderLastLat = pos.latitude;
       riderLastLng = pos.longitude;
       riderPoints++;
@@ -1010,7 +1476,7 @@ class AppState extends ChangeNotifier {
         lng: pos.longitude,
       );
     } catch (e) {
-      logEntries.insert(0, "$clockLabel — GPS: ошибка $e");
+      logEntries.insert(0, "$liveClockLabel — GPS: точка не получена ($e)");
       _trimLog();
       notifyListeners();
     }
@@ -1018,10 +1484,230 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
+    _posSub?.cancel();
     _simTimer?.cancel();
     _liveTimer?.cancel();
     _uiTickTimer?.cancel();
     _riderTimer?.cancel();
     super.dispose();
+  }
+}
+
+// ═══════════════ аналитика штаба: скорость, переходы, опоздания ═══════════════
+
+/// Статистика по одному переходу между КП.
+class LegStat {
+  final int fromCpId;
+  final int toCpId;
+  final String fromName;
+  final String toName;
+  final double km;
+  final double hours; // время в пути
+  final double speed; // км/ч
+
+  LegStat({
+    required this.fromCpId,
+    required this.toCpId,
+    required this.fromName,
+    required this.toName,
+    required this.km,
+    required this.hours,
+    required this.speed,
+  });
+}
+
+/// Сводка по команде для штаба.
+class TeamStats {
+  final String teamId;
+  final String title;
+  final int kmDone;
+  final double totalKm;
+  final double movingHours; // время в движении (между приходом и уходом)
+  final double avgSpeed; // средняя скорость в движении
+  final double bestLegSpeed; // лучший переход
+  final String bestLegName;
+  final double worstLegSpeed;
+  final String worstLegName;
+  final int cpDone;
+  final String lastSeen; // время последней отметки / GPS
+  final double lastSeenHoursAgo;
+  final String status;
+  final bool isStale; // нет данных слишком долго — подозрение
+  final double? etaHours; // прогноз до финиша, ч
+
+  TeamStats({
+    required this.teamId,
+    required this.title,
+    required this.kmDone,
+    required this.totalKm,
+    required this.movingHours,
+    required this.avgSpeed,
+    required this.bestLegSpeed,
+    required this.bestLegName,
+    required this.worstLegSpeed,
+    required this.worstLegName,
+    required this.cpDone,
+    required this.lastSeen,
+    required this.lastSeenHoursAgo,
+    required this.status,
+    required this.isStale,
+    this.etaHours,
+  });
+}
+
+extension RaceAnalytics on AppState {
+  /// Километры между двумя КП по официальному маршруту.
+  double legKm(int fromId, int toId) {
+    final a = checkpoints.where((c) => c.id == fromId).toList();
+    final b = checkpoints.where((c) => c.id == toId).toList();
+    if (a.isEmpty || b.isEmpty) return 0;
+    return (b.first.km - a.first.km).abs().toDouble();
+  }
+
+  /// Разбор "04.03 14:12" -> часы с начала гонки (10:00 03.03 = 0).
+  double? _hoursFromLabel(String label) {
+    final m = RegExp(r'(\d{2})\.(\d{2})\s+(\d{2}):(\d{2})').firstMatch(label);
+    if (m == null) return null;
+    final day = int.parse(m.group(1)!);
+    final hh = int.parse(m.group(3)!);
+    final mm = int.parse(m.group(4)!);
+    return ((day - 3) * 24 + hh - 10 + mm / 60.0);
+  }
+
+  /// Все переходы команды с временем и скоростью.
+  List<LegStat> legsOf(Team t) {
+    final out = <LegStat>[];
+    final done = t.visits.toList()
+      ..sort((a, b) => (a.departure ?? a.arrival ?? '')
+          .compareTo(b.departure ?? b.arrival ?? ''));
+    for (var i = 0; i + 1 < done.length; i++) {
+      final a = done[i];
+      final b = done[i + 1];
+      final depart = _hoursFromLabel(a.departure ?? a.arrival ?? '');
+      final arrive = _hoursFromLabel(b.arrival ?? b.departure ?? '');
+      if (depart == null || arrive == null) continue;
+      final hours = arrive - depart;
+      if (hours <= 0.01) continue;
+      final km = legKm(a.cpId, b.cpId);
+      if (km <= 0) continue;
+      final ca = checkpoints.where((c) => c.id == a.cpId).toList();
+      final cb = checkpoints.where((c) => c.id == b.cpId).toList();
+      out.add(LegStat(
+        fromCpId: a.cpId,
+        toCpId: b.cpId,
+        fromName: ca.isEmpty ? 'КП ${a.cpId}' : ca.first.name,
+        toName: cb.isEmpty ? 'КП ${b.cpId}' : cb.first.name,
+        km: km,
+        hours: hours,
+        speed: km / hours,
+      ));
+    }
+    return out;
+  }
+
+  /// Сводка по одной команде.
+  TeamStats statsFor(Team t) {
+    final legs = legsOf(t);
+    final moving = legs.fold<double>(0, (s, l) => s + l.hours);
+    final kmOnLegs = legs.fold<double>(0, (s, l) => s + l.km);
+    final avg = moving > 0 ? kmOnLegs / moving : 0.0;
+
+    var best = 0.0, worst = 0.0;
+    var bestName = '—', worstName = '—';
+    for (final l in legs) {
+      if (l.speed > best) {
+        best = l.speed;
+        bestName = '${l.fromName} → ${l.toName} (${l.km.toStringAsFixed(0)} км)';
+      }
+      if (worst == 0 || l.speed < worst) {
+        worst = l.speed;
+        worstName = '${l.fromName} → ${l.toName} (${l.km.toStringAsFixed(0)} км)';
+      }
+    }
+
+    // последняя активность: отметка или GPS
+    double? lastH;
+    String lastLabel = '—';
+    for (final v in t.visits) {
+      for (final s in [v.arrival, v.departure]) {
+        if (s == null) continue;
+        final h = _hoursFromLabel(s);
+        if (h != null && (lastH == null || h > lastH)) {
+          lastH = h;
+          lastLabel = s;
+        }
+      }
+    }
+    final track = liveTracks[t.id];
+    if (track != null && track.isNotEmpty) {
+      final nowH = _hoursFromLabel(liveClockLabel);
+      if (nowH != null) {
+        lastH = nowH;
+        lastLabel = liveClockLabel;
+      }
+    }
+    final nowHours = _hoursFromLabel(liveClockLabel) ?? 0;
+    final ago = lastH == null ? 999.0 : (nowHours - lastH);
+
+    final kmDone = kmFor(t);
+    final total = checkpoints.isEmpty ? 300.0 : checkpoints.last.km.toDouble();
+    final left = total - kmDone;
+    final eta = avg > 3 ? left / avg : null;
+
+    return TeamStats(
+      teamId: t.id,
+      title: t.title,
+      kmDone: kmDone,
+      totalKm: total,
+      movingHours: moving,
+      avgSpeed: avg,
+      bestLegSpeed: best,
+      bestLegName: bestName,
+      worstLegSpeed: worst,
+      worstLegName: worstName,
+      cpDone: t.visits.where((v) => v.arrival != null).length,
+      lastSeen: lastLabel,
+      lastSeenHoursAgo: ago,
+      status: t.status,
+      isStale: ago > 3 && !t.status.startsWith("Финиш"),
+      etaHours: eta,
+    );
+  }
+
+  /// Кто самый быстрый на конкретном переходе (лучшее время).
+  Map<int, String> bestLegOwners() {
+    final res = <int, String>{};
+    final bestTime = <int, double>{};
+    for (final t in teams) {
+      for (final l in legsOf(t)) {
+        final cur = bestTime[l.toCpId];
+        if (cur == null || l.hours < cur) {
+          bestTime[l.toCpId] = l.hours;
+          res[l.toCpId] = t.title;
+        }
+      }
+    }
+    return res;
+  }
+
+  /// Быстрейший проход КП (от прихода до ухода) — «лучшая отсечка».
+  List<MapEntry<String, double>> fastestCpStops() {
+    final rows = <MapEntry<String, double>>[];
+    for (final t in teams) {
+      for (final v in t.visits) {
+        if (v.arrival == null || v.departure == null) continue;
+        final a = _hoursFromLabel(v.arrival!);
+        final d = _hoursFromLabel(v.departure!);
+        if (a == null || d == null) continue;
+        final h = d - a;
+        if (h < 0) continue;
+        final c = checkpoints.where((x) => x.id == v.cpId).toList();
+        rows.add(MapEntry(
+            '${c.isEmpty ? v.cpId : c.first.name} • ${t.title}',
+            h * 60));
+      }
+    }
+    rows.sort((a, b) => a.value.compareTo(b.value));
+    return rows;
   }
 }

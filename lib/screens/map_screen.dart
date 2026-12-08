@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import '../state/app_state.dart';
+import '../models/models.dart';
 import 'cp_editor.dart';
 import 'team_editor.dart';
 
@@ -63,6 +64,11 @@ class MapScreen extends StatelessWidget {
   final AppState state;
   const MapScreen({super.key, required this.state});
 
+  /// В роли «Гонщик» показываем только свою команду.
+  Iterable<Team> _visibleTeams(AppState s) => s.role == AppRole.rider
+      ? s.teams.where((t) => t.id == s.myTeamId)
+      : s.teams;
+
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
@@ -77,7 +83,9 @@ class MapScreen extends StatelessWidget {
             width: 46,
             height: 46,
             child: GestureDetector(
-              onTap: () => showCpSheet(context, state, c.id),
+              onTap: () => state.canEdit
+                  ? showCpSheet(context, state, c.id)
+                  : _denied(context),
               child: Column(
                 children: [
                   CircleAvatar(
@@ -107,7 +115,7 @@ class MapScreen extends StatelessWidget {
           ));
         }
 
-        for (final t in state.teams) {
+        for (final t in _visibleTeams(state)) {
           for (final n in t.nights) {
             markers.add(Marker(
               point: n.position,
@@ -124,7 +132,7 @@ class MapScreen extends StatelessWidget {
           }
         }
 
-        for (final t in state.teams) {
+        for (final t in _visibleTeams(state)) {
           if (state.selectedTeamIds.isNotEmpty &&
               !state.selectedTeamIds.contains(t.id)) {
             continue;
@@ -135,7 +143,9 @@ class MapScreen extends StatelessWidget {
             width: 42,
             height: 42,
             child: GestureDetector(
-              onTap: () => showTeamSheet(context, state, t.id),
+              onTap: () => state.canEdit
+                  ? showTeamSheet(context, state, t.id)
+                  : _denied(context),
               child: CircleAvatar(
                 backgroundColor: Color(t.colorValue),
                 child: Icon(sos ? Icons.warning : Icons.kitesurfing,
@@ -149,7 +159,7 @@ class MapScreen extends StatelessWidget {
           Polyline(
               points: route, color: const Color(0xFF0E4A7A), strokeWidth: 3),
         ];
-        for (final t in state.teams) {
+        for (final t in _visibleTeams(state)) {
           if (state.selectedTeamIds.isNotEmpty &&
               !state.selectedTeamIds.contains(t.id)) {
             continue;
@@ -167,11 +177,12 @@ class MapScreen extends StatelessWidget {
               child: Row(children: [
                 Expanded(
                     child: Text(
-                        "Команд: ${state.teams.length} • ${state.clockLabel}",
+                        "Команд: ${state.teams.length} • ${state.nowLabel}",
                         style: const TextStyle(fontWeight: FontWeight.bold))),
-                ElevatedButton(
-                    onPressed: state.toggleSimulation,
-                    child: Text(state.simulating ? "⏸ Пауза" : "▶ Тест")),
+                if (!state.liveMode && state.role == AppRole.staff)
+                  ElevatedButton(
+                      onPressed: state.toggleSimulation,
+                      child: Text(state.simulating ? "⏸ Пауза" : "▶ Тест")),
               ]),
             ),
             Expanded(
@@ -244,8 +255,87 @@ class MapScreen extends StatelessWidget {
                 ],
               ),
             ),
+            // ── фильтр команд: чипы, быстрый выбор кто где идёт ──
+            Container(
+              color: Colors.white,
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Row(children: [
+                      const Icon(Icons.filter_alt, size: 16),
+                      const SizedBox(width: 6),
+                      const Text("Показать команды:",
+                          style: TextStyle(
+                              fontSize: 12.5, fontWeight: FontWeight.bold)),
+                      const Spacer(),
+                      if (state.selectedTeamIds.isNotEmpty)
+                        TextButton(
+                          onPressed: state.clearTeamFilter,
+                          style: TextButton.styleFrom(
+                              padding: EdgeInsets.zero,
+                              minimumSize: const Size(0, 28)),
+                          child: Text(
+                              "все (${state.selectedTeamIds.length} выбрано)",
+                              style: const TextStyle(fontSize: 12)),
+                        ),
+                    ]),
+                  ),
+                  const SizedBox(height: 4),
+                  SizedBox(
+                    height: 40,
+                    child: ListView(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: FilterChip(
+                            label: Text("Все",
+                                style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    color: state.selectedTeamIds.isEmpty
+                                        ? Colors.white
+                                        : Colors.black87)),
+                            selected: state.selectedTeamIds.isEmpty,
+                            selectedColor: const Color(0xFF0E4A7A),
+                            onSelected: (_) => state.clearTeamFilter(),
+                          ),
+                        ),
+                        for (final t in _visibleTeams(state))
+                          Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: FilterChip(
+                              avatar: CircleAvatar(
+                                  backgroundColor: Color(t.colorValue),
+                                  radius: 8),
+                              label: Text(
+                                  "${t.title} • ${state.kmFor(t)} км",
+                                  style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: state.selectedTeamIds
+                                              .contains(t.id)
+                                          ? Colors.white
+                                          : Colors.black87)),
+                              selected:
+                                  state.selectedTeamIds.contains(t.id),
+                              selectedColor: Color(t.colorValue),
+                              onSelected: (_) =>
+                                  state.toggleTeamFilter(t.id),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            // ── карточки команд ──
             SizedBox(
-              height: 128,
+              height: 112,
               child: ListView(
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.all(10),
@@ -266,7 +356,7 @@ class MapScreen extends StatelessWidget {
                       ),
                     ),
                   ),
-                  for (final t in state.teams)
+                  for (final t in _visibleTeams(state))
                     SizedBox(
                       width: 230,
                       child: Card(
@@ -282,7 +372,9 @@ class MapScreen extends StatelessWidget {
                           subtitle: Text(
                               "${state.kmFor(t)} км • ${t.status}\nслед. ${state.nextCp(t).shortName}"),
                           onTap: () => state.toggleTeamFilter(t.id),
-                          onLongPress: () => showTeamSheet(context, state, t.id),
+                          onLongPress: () => state.canEdit
+                              ? showTeamSheet(context, state, t.id)
+                              : _denied(context),
                         ),
                       ),
                     ),
@@ -295,4 +387,3 @@ class MapScreen extends StatelessWidget {
     );
   }
 }
-

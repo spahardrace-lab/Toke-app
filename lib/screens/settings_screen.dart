@@ -16,6 +16,31 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   int seg = 0; // 0 = команды, 1 = КП
 
+  Future<void> _askSteward(BuildContext context, AppState state) async {
+    final ctrl = TextEditingController(text: state.stewardName);
+    final res = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text("Кто судит на этом устройстве?"),
+        content: TextField(
+          controller: ctrl,
+          decoration: const InputDecoration(
+              labelText: "Фамилия судьи / волонтёра",
+              helperText: "Подписывает каждую отметку — видно, кто записал",
+              border: OutlineInputBorder()),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text("Отмена")),
+          ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, ctrl.text),
+              child: const Text("Сохранить")),
+        ],
+      ),
+    );
+    if (res != null) await state.setSteward(res);
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = widget.state;
@@ -103,6 +128,142 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     icon: const Icon(Icons.cloud_upload),
                     label: const Text("Выгрузить команды и КП в базу"),
                   ),
+                ],
+              ),
+            ),
+          ),
+
+          // ─────────── время: МСК и пояс телефона ───────────
+          Card(
+            color: state.zoneLooksWrong ? Colors.orange.shade50 : Colors.white,
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [
+                    Icon(Icons.schedule,
+                        color: state.zoneLooksWrong
+                            ? Colors.orange.shade900
+                            : const Color(0xFF0E4A7A)),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text("Время: МОСКОВСКОЕ",
+                          style: const TextStyle(fontWeight: FontWeight.bold)),
+                    ),
+                  ]),
+                  const SizedBox(height: 8),
+                  Text("Сейчас в Москве: ${state.moscowNowFull}",
+                      style: const TextStyle(
+                          fontSize: 22, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 4),
+                  Text("Часовой пояс телефона: ${state.deviceZoneLabel}",
+                      style: const TextStyle(fontSize: 12.5)),
+                  const SizedBox(height: 4),
+                  Text(
+                    state.zoneLooksWrong
+                        ? "Пояс телефона не московский — это НЕ страшно: "
+                            "приложение всё равно пишет время по Москве. "
+                            "Но если в телефоне вручную сбиты сами часы, "
+                            "исправьте их: интернет-время в приложении "
+                            "взять неоткуда."
+                        : "Всё верно: время отметок совпадает с московским.",
+                    style: TextStyle(
+                        fontSize: 12,
+                        color: state.zoneLooksWrong
+                            ? Colors.orange.shade900
+                            : Colors.black54),
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          // ─────────── боевой режим / защита от ошибок ───────────
+          Card(
+            color: state.liveMode ? Colors.blue.shade50 : Colors.orange.shade50,
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [
+                    Icon(state.liveMode ? Icons.shield : Icons.science,
+                        color: state.liveMode
+                            ? Colors.green.shade800
+                            : Colors.orange.shade900),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                          state.liveMode
+                              ? "Боевой режим: реальное время"
+                              : "Демо: виртуальное время",
+                          style: const TextStyle(fontWeight: FontWeight.bold)),
+                    ),
+                  ]),
+                  const SizedBox(height: 6),
+                  Text(
+                    state.liveMode
+                        ? "Отметки пишутся по часам телефона, тест-симуляция "
+                            "выключена. Судья указывает фамилию — она попадает "
+                            "в каждую отметку."
+                        : "Идёт демонстрация: время виртуальное, доступна кнопка "
+                            "«Тест» на карте.",
+                    style: const TextStyle(fontSize: 12.5),
+                  ),
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    title: const Text("Боевой режим"),
+                    subtitle: const Text("Реальное время, без симуляции"),
+                    value: state.liveMode,
+                    onChanged: (v) async {
+                      if (v) {
+                        final ok = await showDialog<bool>(
+                          context: context,
+                          builder: (ctx) => AlertDialog(
+                            title: const Text("Включить боевой режим?"),
+                            content: const Text(
+                                "Время отметок пойдёт по часам телефона, "
+                                "а симуляция отключится.\n\n"
+                                "Проверьте, что на телефоне верные дата и время."),
+                            actions: [
+                              TextButton(
+                                  onPressed: () => Navigator.pop(ctx, false),
+                                  child: const Text("Отмена")),
+                              ElevatedButton(
+                                  onPressed: () => Navigator.pop(ctx, true),
+                                  child: const Text("Включить")),
+                            ],
+                          ),
+                        );
+                        if (ok != true) return;
+                      }
+                      await state.setMode(live: v);
+                    },
+                  ),
+                  Row(children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () => _askSteward(context, state),
+                        icon: const Icon(Icons.badge, size: 18),
+                        label: Text(state.stewardName.trim().isEmpty
+                            ? "Указать судью"
+                            : "Судья: ${state.stewardName}"),
+                      ),
+                    ),
+                  ]),
+                  if (state.liveMode)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(
+                        "Для проверки перед гонкой переключите в демо, "
+                        "потом верните боевой режим.",
+                        style: TextStyle(
+                            fontSize: 11.5, color: Colors.blueGrey.shade700),
+                      ),
+                    ),
                 ],
               ),
             ),

@@ -3,6 +3,9 @@ import '../state/app_state.dart';
 import 'cp_editor.dart';
 import 'team_editor.dart';
 
+void _denied(BuildContext ctx) => ScaffoldMessenger.of(ctx).showSnackBar(
+    const SnackBar(content: Text("Правка доступна только в роли «Штаб»")));
+
 class TableScreen extends StatelessWidget {
   final AppState state;
   const TableScreen({super.key, required this.state});
@@ -22,8 +25,11 @@ class TableScreen extends StatelessWidget {
               child: Row(children: [
                 Expanded(
                   child: Text(
-                      "Таблица отметок • команд ${state.teams.length}\n"
-                      "Тап по строке — выделить команду на карте",
+                      state.role == AppRole.spectator
+                          ? "Гонка • команд ${state.teams.length}\n"
+                              "Тап по строке — выделить команду на карте"
+                          : "Таблица отметок • команд ${state.teams.length}\n"
+                              "Тап по строке — выделить команду на карте",
                       style: const TextStyle(fontSize: 12.5)),
                 ),
                 if (state.selectedTeamIds.isNotEmpty)
@@ -45,7 +51,9 @@ class TableScreen extends StatelessWidget {
                       for (final c in serviced)
                         DataColumn(
                             label: GestureDetector(
-                          onTap: () => showCpSheet(context, state, c.id),
+                          onTap: () => state.canEdit
+                              ? showCpSheet(context, state, c.id)
+                              : _denied(context),
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
@@ -66,7 +74,9 @@ class TableScreen extends StatelessWidget {
                           onSelectChanged: (_) => state.toggleTeamFilter(t.id),
                           cells: [
                             DataCell(GestureDetector(
-                              onTap: () => showTeamSheet(context, state, t.id),
+                              onTap: () => state.canEdit
+                                  ? showTeamSheet(context, state, t.id)
+                                  : _denied(context),
                               child: Text(
                                   "${t.title}\n${state.kmFor(t)} км",
                                   style: const TextStyle(
