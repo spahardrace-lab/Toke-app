@@ -88,15 +88,9 @@ jobs:
               print('НЕ НАЙДЕНЫ ФАЙЛЫ (их нет в репозитории вообще):')
               for m in missing:
                   print('   ✗ ' + m)
-              print('')
-              print('Загрузите архив toke-repo-clean.zip и распакуйте его так,')
-              print('чтобы в репозитории была папка lib с подпапками:')
-              print('   lib/main.dart, lib/config.dart, lib/models/, lib/data/,')
-              print('   lib/state/, lib/screens/')
               print('=' * 70)
               raise SystemExit(1)
 
-          # убрать лишние плоские копии в корне lib (они уже скопированы на места)
           for junk in ['models.dart', 'toke_data.dart', 'app_state.dart',
                        'map_screen.dart', 'table_screen.dart', 'bars_screen.dart',
                        'judge_screen.dart', 'rider_screen.dart', 'settings_screen.dart',
@@ -122,7 +116,7 @@ jobs:
           python3 - <<'PY'
           import pathlib, sys
           checks = {
-            'pubspec.yaml': ['version: 1.4.0+5'],
+            'pubspec.yaml': ['version: 1.5.0+6'],
             'lib/main.dart': ['config.dart', 'SettingsScreen', 'appVersion'],
             'lib/config.dart': ['appVersion', 'cpPins', 'supabaseUrl'],
             'lib/models/models.dart': ['String get title', 'stopMin', 'startNumber'],
@@ -148,15 +142,6 @@ jobs:
               miss = [m for m in marks if m not in t]
               if miss: bad.append((f, 'нет: ' + ', '.join(miss)))
               else: print('OK   ' + f)
-          # лишние плоские копии
-          junk = ['lib/app_state.dart','lib/models.dart','lib/main_old.dart',
-                  'lib/map_screen.dart','lib/judge_screen.dart','lib/rider_screen.dart',
-                  'lib/table_screen.dart','lib/bars_screen.dart','lib/toke_data.dart']
-          for j in junk:
-              if pathlib.Path(j).exists():
-                  bad.append((j, 'ЛИШНЯЯ КОПИЯ в корне lib — удалить'))
-          if pathlib.Path('lib/2_v_lib').exists():
-              bad.append(('lib/2_v_lib', 'ЛИШНЯЯ ПАПКА-АРХИВ — удалить'))
           if bad:
               print('\n' + '='*70)
               print('СБОРКА ОСТАНОВЛЕНА: структура проекта не та.')
@@ -168,6 +153,20 @@ jobs:
           PY
 
       - run: flutter pub get
+
+      - name: Сверка версии flutter_map
+        run: |
+          python3 - <<'PY'
+          import re, pathlib
+          lock = pathlib.Path('pubspec.lock')
+          v = '?'
+          if lock.exists():
+              m = re.search(r'flutter_map:\s*\n(?:.*\n)*?\s+version: "([^"]+)"', lock.read_text())
+              if m: v = m.group(1)
+          print('flutter_map =', v)
+          pub = pathlib.Path('pubspec.yaml').read_text()
+          print('в pubspec:', re.search(r'flutter_map:.*', pub).group(0))
+          PY
 
       - run: flutter create . --project-name toke_app --platforms=android
 
@@ -188,7 +187,6 @@ jobs:
           p.write_text(s)
           print('GPS-разрешения добавлены')
           PY
-          echo "== applicationId =="
           sed -i 's/applicationId "com.example.toke_app"/applicationId "ru.transonego.toke"/' android/app/build.gradle || true
 
       - name: Сборка APK
