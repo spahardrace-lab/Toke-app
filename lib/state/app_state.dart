@@ -98,6 +98,9 @@ class AppState extends ChangeNotifier {
   int receivedCount = 0;
 
   Map<String, List<LatLng>> liveTracks = {};
+  /// Курсор по id: забираем из базы только записи новее этого номера.
+  int _tracksCursor = 0;
+  int _eventsCursor = 0;
   Timer? _liveTimer;
 
   /// Активные таймеры на КП: ключ "cpId:teamId" -> время прихода
@@ -118,8 +121,11 @@ class AppState extends ChangeNotifier {
         Timer.periodic(const Duration(seconds: 1), (_) => notifyListeners());
     if (AppConfig.isOnlineEnabled) {
       pullFromCloud();
+      // 60 секунд — компромисс: свежесть треков и трафик.
+      // Меняется здесь одной цифрой.
       _liveTimer = Timer.periodic(
-          const Duration(seconds: 15), (_) => pullFromCloud());
+          const Duration(seconds: AppConfig.pollSeconds),
+          (_) => pullFromCloud());
     }
   }
 
@@ -693,36 +699,38 @@ class AppState extends ChangeNotifier {
   Future<void> pullFromCloud() async {
     if (!AppConfig.isOnlineEnabled) return;
     try {
-      // 1) GPS-треки (последние 2000 точек)
+      // 1) GPS-треки — ТОЛЬКО новые точки (id больше курсора).
+      //    Иначе каждые 15 секунд качались бы все 2000 точек заново (~150 КБ).
       final resTracks = await http.get(
-        Uri.parse(
-            '$_eventsUrl?select=team_id,lat,lng,kind,time_label,created_at&kind=eq.5&order=created_at.asc&limit=2000'),
+        Uri.parse('$_eventsUrl?select=id,team_id,lat,lng&kind=eq.5'
+            '&id=gt.$_tracksCursor&order=id.asc&limit=500'),
         headers: _supabaseHeaders(),
       );
       if (resTracks.statusCode >= 200 && resTracks.statusCode < 300) {
         final List data = jsonDecode(resTracks.body);
-        final map = <String, List<LatLng>>{};
-        for (final row in data) {
+        for (final row in data.cast<Map<String, dynamic>>()) {
+          final id = (row['id'] as num?)?.toInt() ?? 0;
           final tid = row['team_id'] as String?;
           final lat = (row['lat'] as num?)?.toDouble();
           final lng = (row['lng'] as num?)?.toDouble();
+          if (id > _tracksCursor) _tracksCursor = id;
           if (tid != null && lat != null && lng != null) {
-            map.putIfAbsent(tid, () => []).add(LatLng(lat, lng));
+            final list = liveTracks.putIfAbsent(tid, () => []);
+            // не дублируем одну и ту же точку
+            if (list.isEmpty ||
+                list.last.latitude != lat ||
+                list.last.longitude != lng) {
+              list.add(LatLng(lat, lng));
+              if (list.length > 4000) list.removeRange(0, list.length - 4000);
+            }
           }
-        }
-        if (map.isNotEmpty) {
-          // Наши локальные точки не теряем
-          for (final e in liveTracks.entries) {
-            if (!map.containsKey(e.key)) map[e.key] = e.value;
-          }
-          liveTracks = map;
         }
       }
 
       // 2) Отметки судей и SOS
       final resEvents = await http.get(
-        Uri.parse(
-            '$_eventsUrl?select=*&kind=in.(0,1,2,3,4)&order=created_at.desc&limit=60'),
+        Uri.parse('$_eventsUrl?select=*&kind=in.(0,1,2,3,4)'
+            '&id=gt.$_eventsCursor&order=id.asc&limit=100'),
         headers: _supabaseHeaders(),
       );
       if (resEvents.statusCode >= 200 && resEvents.statusCode < 300) {
@@ -733,7 +741,11 @@ class AppState extends ChangeNotifier {
             .toList();
         incomingEvents = events;
         lastIncomingAt = DateTime.now();
-        receivedCount = events.length;
+        receivedCount += events.length;
+        for (final e in events) {
+          final id = e.id ?? 0;
+          if (id > _eventsCursor) _eventsCursor = id;
+        }
         final maxId = events
             .map((e) => e.id ?? 0)
             .fold<int>(0, (a, b) => a > b ? a : b);
@@ -971,7 +983,8 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     await _recordRiderPoint();
     _riderTimer = Timer.periodic(
-        const Duration(seconds: 30), (_) => _recordRiderPoint());
+        const Duration(seconds: AppConfig.riderIntervalSeconds),
+        (_) => _recordRiderPoint());
     return null;
   }
 
