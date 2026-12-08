@@ -10,33 +10,197 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-java@v4
         with:
           distribution: 'zulu'
           java-version: '17'
+
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.22.0'
           channel: 'stable'
-      - name: Arrange files
+
+      - name: Разложить файлы по местам (регистр, вложенность, копии)
         run: |
-          mkdir -p lib/models lib/data lib/state lib/screens
-          [ -f lib/models.dart ] && mv lib/models.dart lib/models/ || true
-          [ -f lib/toke_data.dart ] && mv lib/toke_data.dart lib/data/ || true
-          [ -f lib/app_state.dart ] && mv lib/app_state.dart lib/state/ || true
-          [ -f lib/map_screen.dart ] && mv lib/map_screen.dart lib/screens/ || true
-          [ -f lib/table_screen.dart ] && mv lib/table_screen.dart lib/screens/ || true
-          [ -f lib/bars_screen.dart ] && mv lib/bars_screen.dart lib/screens/ || true
-          [ -f lib/judge_screen.dart ] && mv lib/judge_screen.dart lib/screens/ || true
-          [ -f lib/rider_screen.dart ] && mv lib/rider_screen.dart lib/screens/ || true
+          python3 - <<'PY'
+          import pathlib, shutil
+
+          root = pathlib.Path('.')
+          SKIP = {'.git', 'build', '.dart_tool'}
+
+          print('== корень репозитория ==')
+          for p in sorted(root.iterdir()):
+              print('   ', p.name + ('/' if p.is_dir() else ''))
+
+          def find(name):
+              out = []
+              for p in root.rglob(name):
+                  if p.is_file() and not (set(p.parts) & SKIP):
+                      out.append(p)
+              return out
+
+          def best(name, marker=None):
+              cands = find(name)
+              if not cands:
+                  return None
+              if marker:
+                  ok = []
+                  for p in cands:
+                      try:
+                          if marker in p.read_text(encoding='utf-8', errors='ignore'):
+                              ok.append(p)
+                      except Exception:
+                          pass
+                  if ok:
+                      cands = ok
+              cands.sort(key=lambda p: p.stat().st_size, reverse=True)
+              return cands[0]
+
+          targets = {
+              'lib/main.dart':            ('main.dart', 'SettingsScreen'),
+              'lib/config.dart':          ('config.dart', 'appVersion'),
+              'lib/models/models.dart':   ('models.dart', 'String get title'),
+              'lib/data/toke_data.dart':  ('toke_data.dart', 'totalKm'),
+              'lib/state/app_state.dart': ('app_state.dart', 'remoteCpsCount'),
+          }
+          screens = ['map_screen.dart', 'table_screen.dart', 'bars_screen.dart',
+                     'judge_screen.dart', 'rider_screen.dart', 'settings_screen.dart',
+                     'cp_editor.dart', 'team_editor.dart']
+          for f in screens:
+              targets['lib/screens/' + f] = (f, None)
+
+          missing = []
+          for dest, (name, marker) in targets.items():
+              src = best(name, marker)
+              if src is None:
+                  missing.append(dest)
+                  continue
+              d = pathlib.Path(dest)
+              d.parent.mkdir(parents=True, exist_ok=True)
+              if src.resolve() != d.resolve():
+                  shutil.copy2(src, d)
+              print('ОК  ' + dest + '   <- ' + str(src))
+
+          if missing:
+              print('')
+              print('=' * 70)
+              print('НЕ НАЙДЕНЫ ФАЙЛЫ (их нет в репозитории вообще):')
+              for m in missing:
+                  print('   ✗ ' + m)
+              print('')
+              print('Загрузите архив toke-repo-clean.zip и распакуйте его так,')
+              print('чтобы в репозитории была папка lib с подпапками:')
+              print('   lib/main.dart, lib/config.dart, lib/models/, lib/data/,')
+              print('   lib/state/, lib/screens/')
+              print('=' * 70)
+              raise SystemExit(1)
+
+          # убрать лишние плоские копии в корне lib (они уже скопированы на места)
+          for junk in ['models.dart', 'toke_data.dart', 'app_state.dart',
+                       'map_screen.dart', 'table_screen.dart', 'bars_screen.dart',
+                       'judge_screen.dart', 'rider_screen.dart', 'settings_screen.dart',
+                       'cp_editor.dart', 'team_editor.dart']:
+              j = pathlib.Path('lib') / junk
+              if j.exists():
+                  j.unlink()
+                  print('удалена лишняя копия lib/' + junk)
+
+          for junk_dir in ['lib/2_v_lib', 'lib/1_v_koren', 'Lib', 'lib/lib']:
+              j = pathlib.Path(junk_dir)
+              if j.is_dir():
+                  shutil.rmtree(j, ignore_errors=True)
+                  print('удалена папка ' + junk_dir)
+
+          print('== итог: lib ==')
+          for p in sorted(pathlib.Path('lib').iterdir()):
+              print('   ', p.name + ('/' if p.is_dir() else ''))
+          PY
+
+      - name: Проверка структуры проекта
+        run: |
+          python3 - <<'PY'
+          import pathlib, sys
+          checks = {
+            'pubspec.yaml': ['version: 1.4.0+5'],
+            'lib/main.dart': ['config.dart', 'SettingsScreen', 'appVersion'],
+            'lib/config.dart': ['appVersion', 'cpPins', 'supabaseUrl'],
+            'lib/models/models.dart': ['String get title', 'stopMin', 'startNumber'],
+            'lib/data/toke_data.dart': ['totalKm', 'static final List<Checkpoint> checkpoints'],
+            'lib/state/app_state.dart': ['remoteCpsCount', 'pullFromCloud', 'ackEvent',
+                                         'addCheckpoint', 'nextCp', 'startRiderTracking',
+                                         'sentCount', 'kmFor', 'addTeam'],
+            'lib/screens/map_screen.dart': ['kTileSources', 'fallbackUrl'],
+            'lib/screens/settings_screen.dart': ['remoteTeamsCount', 'pushDirectories'],
+            'lib/screens/judge_screen.dart': ['activeCpTimers', 'clearLog'],
+            'lib/screens/rider_screen.dart': ['startRiderTracking'],
+            'lib/screens/table_screen.dart': ['showTeamSheet'],
+            'lib/screens/bars_screen.dart': ['state.kmFor'],
+            'lib/screens/cp_editor.dart': ['showCpSheet', 'deleteCheckpoint'],
+            'lib/screens/team_editor.dart': ['showTeamSheet', 'updateTeam'],
+          }
+          bad = []
+          for f, marks in checks.items():
+              p = pathlib.Path(f)
+              if not p.exists():
+                  bad.append((f, 'ФАЙЛА НЕТ')); continue
+              t = p.read_text(encoding='utf-8', errors='ignore')
+              miss = [m for m in marks if m not in t]
+              if miss: bad.append((f, 'нет: ' + ', '.join(miss)))
+              else: print('OK   ' + f)
+          # лишние плоские копии
+          junk = ['lib/app_state.dart','lib/models.dart','lib/main_old.dart',
+                  'lib/map_screen.dart','lib/judge_screen.dart','lib/rider_screen.dart',
+                  'lib/table_screen.dart','lib/bars_screen.dart','lib/toke_data.dart']
+          for j in junk:
+              if pathlib.Path(j).exists():
+                  bad.append((j, 'ЛИШНЯЯ КОПИЯ в корне lib — удалить'))
+          if pathlib.Path('lib/2_v_lib').exists():
+              bad.append(('lib/2_v_lib', 'ЛИШНЯЯ ПАПКА-АРХИВ — удалить'))
+          if bad:
+              print('\n' + '='*70)
+              print('СБОРКА ОСТАНОВЛЕНА: структура проекта не та.')
+              print('='*70)
+              for f, why in bad: print('  ✗ ' + f + '  ->  ' + why)
+              print('='*70)
+              sys.exit(1)
+          print('\nСтруктура верная — собираю APK.')
+          PY
+
       - run: flutter pub get
+
       - run: flutter create . --project-name toke_app --platforms=android
-      - name: Fix Kotlin version & GPS permissions
+
+      - name: Kotlin + разрешения GPS
         run: |
           sed -i 's/1.7.10/1.9.24/g' android/settings.gradle android/build.gradle 2>/dev/null || true
-          sed -i 's/<application/<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"\/>\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"\/>\n    <application/' android/app/src/main/AndroidManifest.xml
-      - run: flutter build apk --release
+          sed -i 's/1.8.10/1.9.24/g' android/settings.gradle android/build.gradle 2>/dev/null || true
+          python3 - <<'PY'
+          import pathlib
+          p = pathlib.Path('android/app/src/main/AndroidManifest.xml')
+          s = p.read_text()
+          perms = ('<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>\n'
+                   '    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>\n'
+                   '    <uses-permission android:name="android.permission.INTERNET"/>\n'
+                   '    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>\n    ')
+          if 'ACCESS_FINE_LOCATION' not in s:
+              s = s.replace('<application', perms + '<application', 1)
+          p.write_text(s)
+          print('GPS-разрешения добавлены')
+          PY
+          echo "== applicationId =="
+          sed -i 's/applicationId "com.example.toke_app"/applicationId "ru.transonego.toke"/' android/app/build.gradle || true
+
+      - name: Сборка APK
+        run: flutter build apk --release
+
+      - name: Переименовать с версией
+        run: |
+          VER=$(grep '^version:' pubspec.yaml | sed 's/version: //;s/+/_/')
+          cp build/app/outputs/flutter-apk/app-release.apk "build/app/outputs/flutter-apk/toke-$VER.apk"
+          ls -lh build/app/outputs/flutter-apk/
+
       - uses: actions/upload-artifact@v4
         with:
           name: toke-release-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          path: build/app/outputs/flutter-apk/*.apk
