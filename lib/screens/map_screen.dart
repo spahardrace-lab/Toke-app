@@ -74,6 +74,44 @@ class MapScreen extends StatelessWidget {
       const SnackBar(content: Text("Правка доступна только в роли «Штаб». "
           "Сменить роль — кнопка 👤 в шапке.")));
 
+  /// Маленькая кнопка «снять SOS»: подтверждение, чтобы не сбросить случайно.
+  Future<void> _clearSos(BuildContext context) async {
+    final sosTeams = state.teams.where((t) => t.status.contains('SOS')).toList();
+    if (sosTeams.isEmpty) return;
+    final target = await showDialog<Team>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: const Text("Снять сигнал SOS"),
+        children: [
+          for (final t in sosTeams)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, t),
+              child: Text("${t.title} — ${state.kmFor(t)} км"),
+            ),
+        ],
+      ),
+    );
+    if (target == null || !context.mounted) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text("Снять SOS у ${target.title}?"),
+        content: const Text(
+            "Статус команды вернётся в «На дистанции». "
+            "Снимайте только когда убедились, что помощь не нужна."),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text("Отмена")),
+          ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text("Снять SOS")),
+        ],
+      ),
+    );
+    if (ok == true) await state.clearSos(target.id);
+  }
+
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
@@ -229,34 +267,49 @@ class MapScreen extends StatelessWidget {
                       ),
                     ),
                   ),
+                  // Слой выбирается автоматически (см. AppState.autoPickLayer):
+                  // при слабой сети — лёгкая «Схема», ночью — тёмная.
                   Positioned(
                     top: 10,
                     right: 10,
-                    child: Card(
-                      elevation: 3,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 6, vertical: 4),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: MapLayerType.values.map((layer) {
-                            final active = state.mapLayer == layer;
-                            return Padding(
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 2),
-                              child: ChoiceChip(
-                                label: Text(
-                                    kTileSources[layer]!.name,
-                                    style: const TextStyle(fontSize: 12)),
-                                selected: active,
-                                onSelected: (_) => state.setMapLayer(layer),
-                              ),
-                            );
-                          }).toList(),
-                        ),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                          color: Colors.white.withOpacity(0.85),
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(color: Colors.black12)),
+                      child: Text(
+                        "слой: ${kTileSources[state.mapLayer]!.name}",
+                        style: const TextStyle(
+                            fontSize: 10, fontWeight: FontWeight.w600),
                       ),
                     ),
                   ),
+                  // Маленькая кнопка снятия SOS — чтобы не нажать случайно
+                  // снимать SOS с карты может только штаб:
+                  // у судьи для этого своя кнопка на его экране
+                  if (state.role == AppRole.staff &&
+                      state.teams.any((t) => t.status.contains('SOS')))
+                    Positioned(
+                      bottom: 34,
+                      right: 10,
+                      child: SizedBox(
+                        height: 30,
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            backgroundColor: Colors.white,
+                            foregroundColor: Colors.red.shade800,
+                            side: BorderSide(color: Colors.red.shade300),
+                            textStyle: const TextStyle(fontSize: 11),
+                          ),
+                          onPressed: () => _clearSos(context),
+                          icon: const Icon(Icons.check_circle_outline, size: 14),
+                          label: const Text("снять SOS"),
+                        ),
+                      ),
+                    ),
                 ],
               ),
             ),
