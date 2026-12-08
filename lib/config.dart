@@ -14,11 +14,20 @@ class AppConfig {
 
   /// Версия сборки — показывается в шапке приложения.
   /// Меняйте вместе с version в pubspec.yaml!
-  static const String appVersion = '1.8.3+13';
+  static const String appVersion = '1.9.1+16';
   static const String buildTag = 'Связь • 26 КП • команды из базы';
 
   /// Мастер-PIN главного судьи (доступ ко всем КП)
   static const String masterJudgePin = '2025';
+
+  /// Пароли на вход по ролям. Зритель входит без пароля.
+  /// МЕНЯЙТЕ ПЕРЕД ГОНКОЙ — эти значения знают только организаторы.
+  static const String staffPassword = '2025';
+  static const String riderPassword = '2026';
+
+  /// Физический потолок для кайт-эндуро, км/ч.
+  /// Всё, что выше, считается ошибкой отметки (неверный КП или время).
+  static const int maxRealisticSpeed = 55;
 
   /// PIN-коды для судей конкретных обслуживаемых КП (ТОКЕ-2026):
   /// PIN -> ID контрольного пункта
@@ -39,3 +48,4 @@ class AppConfig {
   static bool get isOnlineEnabled =>
       supabaseUrl.isNotEmpty && supabaseAnonKey.isNotEmpty;
 }
+
