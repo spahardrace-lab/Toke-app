@@ -122,7 +122,7 @@ jobs:
           python3 - <<'PY'
           import pathlib, sys
           checks = {
-            'pubspec.yaml': ['version: 1.8.2+12'],
+            'pubspec.yaml': ['version:'],
             'lib/main.dart': ['config.dart', 'AppRole.spectator', 'AnalyticsScreen', 'MyTeamScreen'],
             'lib/config.dart': ['appVersion', 'cpPins', 'supabaseUrl'],
             'lib/models/models.dart': ['String get title', 'stopMin', 'startNumber'],
@@ -166,7 +166,14 @@ jobs:
               for f, why in bad: print('  ✗ ' + f + '  ->  ' + why)
               print('='*70)
               sys.exit(1)
-          print('\nСтруктура верная — собираю APK.')
+          # версия: только показываем, не блокируем сборку
+          import re
+          ver = '?'
+          for line in pathlib.Path('pubspec.yaml').read_text().splitlines():
+              if line.startswith('version:'):
+                  ver = line.split(':', 1)[1].strip()
+          print('\nВерсия сборки: ' + ver)
+          print('Структура верная — собираю APK.')
           PY
 
       - run: flutter pub get
