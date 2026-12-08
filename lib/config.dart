@@ -4,6 +4,11 @@ class AppConfig {
   static const String supabaseUrl = 'https://lhxliaumdfrhvjgfmgpc.supabase.co';
   static const String supabaseAnonKey = 'sb_publishable_hPJSqzNw_TvCHBQYHzf1YA_9qom2mvi';
 
+  /// Версия сборки — показывается в шапке приложения.
+  /// Меняйте вместе с version в pubspec.yaml!
+  static const String appVersion = '1.4.0+5';
+  static const String buildTag = 'Связь • 26 КП • команды из базы';
+
   /// Мастер-PIN главного судьи (доступ ко всем КП)
   static const String masterJudgePin = '2025';
 

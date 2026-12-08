@@ -217,6 +217,38 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
           ],
 
+          const SizedBox(height: 16),
+          Card(
+            color: Colors.blueGrey.shade50,
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [
+                    const Icon(Icons.info_outline, size: 18),
+                    const SizedBox(width: 8),
+                    Text("Версия ${AppConfig.appVersion}",
+                        style: const TextStyle(fontWeight: FontWeight.bold)),
+                  ]),
+                  const SizedBox(height: 4),
+                  const Text(AppConfig.buildTag, style: TextStyle(fontSize: 12)),
+                  const SizedBox(height: 6),
+                  Text("Сервер: ${AppConfig.supabaseUrl}",
+                      style: const TextStyle(fontSize: 11)),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: state.pullFromCloud,
+                      icon: const Icon(Icons.refresh, size: 18),
+                      label: const Text("Проверить связь с базой"),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
           const SizedBox(height: 20),
           const Divider(),
           TextButton.icon(

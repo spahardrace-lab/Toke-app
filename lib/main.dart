@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'config.dart';
 import 'state/app_state.dart';
 import 'screens/map_screen.dart';
 import 'screens/table_screen.dart';
@@ -37,8 +38,18 @@ class _TokeAppState extends State<TokeApp> {
       ),
       home: Scaffold(
         appBar: AppBar(
-          title: const Text("ТОКЕ • Trans-Onego Kite Enduro",
-              style: TextStyle(fontWeight: FontWeight.bold)),
+          centerTitle: false,
+          title: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text("ТОКЕ • Trans-Onego Kite Enduro",
+                  style:
+                      TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+              Text("v${AppConfig.appVersion}",
+                  style: const TextStyle(fontSize: 11, color: Colors.white70)),
+            ],
+          ),
           backgroundColor: const Color(0xFF0B2A4A),
           foregroundColor: Colors.white,
         ),
