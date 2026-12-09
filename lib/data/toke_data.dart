@@ -35,12 +35,12 @@ class TokeData {
   ];
 
   static List<Team> seedTeams() => [
-        Team(id: "severyane", name: "Северяне", members: "2", startNumber: 19, colorValue: 0xFFE63946, progress: 9.0),
-        Team(id: "veterok", name: "Ветер.ок", members: "2", startNumber: 7, colorValue: 0xFF2A9D8F, progress: 8.2),
-        Team(id: "ginger", name: "Ginger Jet", members: "2", startNumber: 12, colorValue: 0xFFF4A261, progress: 7.4),
-        Team(id: "polar", name: "Polar Turisto", members: "2", startNumber: 8, colorValue: 0xFF8338EC, progress: 6.1),
-        Team(id: "loko", name: "ЛОКО", members: "2", startNumber: 23, colorValue: 0xFF3A86FF, progress: 4.5),
-        Team(id: "gusi", name: "Гуси-лебеди", members: "2", startNumber: 22, colorValue: 0xFFFB5607, progress: 2.3),
+        Team(id: "severyane", name: "Северяне", members: "Участник 1, Участник 2", startNumber: 19, cat: "fem", colorValue: 0xFFE63946, progress: 9.0),
+        Team(id: "veterok", name: "Ветер.ок", members: "Участник 1, Участник 2", startNumber: 7, cat: "mix", colorValue: 0xFF2A9D8F, progress: 8.2),
+        Team(id: "ginger", name: "Ginger Jet", members: "Участник 1, Участник 2", startNumber: 12, cat: "male", colorValue: 0xFFF4A261, progress: 7.4),
+        Team(id: "polar", name: "Polar Turisto", members: "Участник 1, Участник 2", startNumber: 8, cat: "mix", colorValue: 0xFF8338EC, progress: 6.1),
+        Team(id: "loko", name: "ЛОКО", members: "Участник 1, Участник 2", startNumber: 23, cat: "fem", colorValue: 0xFF3A86FF, progress: 4.5),
+        Team(id: "gusi", name: "Гуси-лебеди", members: "Участник 1, Участник 2", startNumber: 22, cat: "male", colorValue: 0xFFFB5607, progress: 2.3),
       ];
 
   static const List<int> teamColors = [

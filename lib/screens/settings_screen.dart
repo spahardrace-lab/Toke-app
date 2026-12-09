@@ -279,6 +279,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   children: [
                     const Text("Последние записи из базы",
                         style: TextStyle(fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 2),
+                    Text(
+                        "Это то, что прислали телефоны команд. «Принять» — "
+                        "просто отметка «судья увидел» (в базе acked=true); "
+                        "сама запись не меняется. Точки трека (kind 5) "
+                        "обрабатываются автоматически.",
+                        style: TextStyle(
+                            fontSize: 11, color: Colors.blueGrey.shade700)),
                     const SizedBox(height: 6),
                     for (final e in state.incomingEvents.take(10))
                       ListTile(
@@ -296,12 +304,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                     "${e.lat!.toStringAsFixed(5)}, ${e.lng!.toStringAsFixed(5)}",
                                 ].join(' • '),
                                 style: const TextStyle(fontSize: 11.5)),
-                        trailing: TextButton(
-                          onPressed: e.id == null
-                              ? null
-                              : () => state.ackEvent(e.id!),
-                          child: const Text("Принять"),
-                        ),
+                        trailing: (e.kind == 5 || e.id == null)
+                            ? const SizedBox(
+                                width: 52,
+                                child: Text("авто",
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                        fontSize: 11, color: Colors.black45)))
+                            : TextButton(
+                                onPressed: () => state.ackEvent(e.id!),
+                                child: const Text("Принять"),
+                              ),
                       ),
                   ],
                 ),

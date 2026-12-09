@@ -57,6 +57,9 @@ class Team {
   String members;
   int colorValue; // ARGB
   int startNumber;
+  /// Категория зачёта: fem / mix / male. Место в общем зачёте от неё не зависит,
+  /// но по ней считается отдельный протокол (женские, смешанные, мужские).
+  String cat;
   double progress; // позиция на маршруте, 0 = старт
   String status; // На дистанции / Финиш / SOS
   final List<Visit> visits;
@@ -70,6 +73,7 @@ class Team {
     required this.progress,
     this.status = "На дистанции",
     this.startNumber = 0,
+    this.cat = 'mix',
     List<Visit>? visits,
     List<NightStop>? nights,
   })  : visits = visits ?? [],

@@ -12,10 +12,12 @@ import '../config.dart';
 import '../data/toke_data.dart';
 import '../models/models.dart';
 
-enum MapLayerType { osm, satellite, topo, dark }
+/// Слой карты. «Ночь» убран: тёмные тайлы требуют ключ и на телефоне не грузятся.
+enum MapLayerType { osm, satellite, topo }
 
-/// Тип судейской записи так, как она лежит в Supabase (таблица `events`).
-///   0 — приход на КП, 1 — уход с КП, 2 — ночёвка, 3 — SOS, 4 — ручная отметка
+/// Тип записи так, как она лежит в Supabase (таблица `events`).
+///   0 — приход на КП, 1 — уход с КП, 2 — ночёвка, 3 — 🆘 SOS,
+///   4 — SOS СНЯТ, 5 — точка трека (телеметрия, «Принять» не требуется)
 class JudgeEvent {
   final int? id;
   final String teamId;
@@ -54,6 +56,7 @@ class JudgeEvent {
         createdAt: (r['created_at'] ?? '').toString(),
       );
 
+  /// kind 5 — обычная точка трека: их сотни, «Принять» для них не нужен.
   String get tag => kind == 0
       ? 'приход'
       : kind == 1
@@ -62,7 +65,9 @@ class JudgeEvent {
               ? 'ночёвка'
               : kind == 3
                   ? '🆘 SOS'
-                  : 'отметка';
+                  : kind == 4
+                      ? 'SOS снят'
+                      : 'точка трека';
 }
 
 /// Роль устройства: у каждой роли свой набор экранов и данных.
@@ -137,6 +142,30 @@ class AppState extends ChangeNotifier {
   int receivedCount = 0;
 
   Map<String, List<LatLng>> liveTracks = {};
+  /// Раздельные линии обоих участников: ключ команды → номер участника → точки.
+  final Map<String, Map<int, List<LatLng>>> liveMemberTracks = {};
+  final Map<String, Map<int, LatLng>> lastMemberFix = {};
+
+  /// Когда от команды последний раз приходила точка трека (по данным базы).
+  /// Нужно, чтобы на карте видеть: метка стоит там, где команда БЫЛА,
+  /// или где она есть сейчас.
+  Map<String, DateTime> lastFixAt = {};
+
+  /// Точка считается устаревшей, если от команды молчание дольше этого.
+  static const Duration fixStaleAfter = Duration(minutes: 5);
+
+  /// Сколько минут молчит трекер команды (null — не было ни одной точки).
+  int? fixAgeMinutes(String teamId) {
+    final at = lastFixAt[teamId];
+    if (at == null) return null;
+    return DateTime.now().difference(at).inMinutes;
+  }
+
+  /// Есть ли у команды свежая точка. Нет точек вовсе — тоже «нет данных».
+  bool hasFreshFix(String teamId) {
+    final age = fixAgeMinutes(teamId);
+    return age != null && age < fixStaleAfter.inMinutes;
+  }
   /// Курсор по id: забираем из базы только записи новее этого номера.
   int _tracksCursor = 0;
   int _eventsCursor = 0;
@@ -154,6 +183,7 @@ class AppState extends ChangeNotifier {
   int riderPoints = 0;
   String riderTeamId = "";
   String riderImei = "";
+  int riderMemberIndex = 0;
 
   AppState() {
     _loadLocal();
@@ -261,6 +291,7 @@ class AppState extends ChangeNotifier {
         'name': t.name,
         'members': t.members,
         'start_number': t.startNumber,
+        'cat': t.cat,
         'color': t.colorValue,
         'progress': t.progress,
         'status': t.status,
@@ -271,6 +302,7 @@ class AppState extends ChangeNotifier {
         name: (r['name'] ?? '').toString(),
         members: (r['members'] ?? '').toString(),
         startNumber: (r['start_number'] as num?)?.toInt() ?? 0,
+        cat: _normCat(r['cat']),
         colorValue: (r['color'] as num?)?.toInt() ?? 0xFF0E4A7A,
         progress: (r['progress'] as num?)?.toDouble() ?? 0,
         status: (r['status'] ?? 'На дистанции').toString(),
@@ -303,11 +335,11 @@ class AppState extends ChangeNotifier {
   /// Грубая оценка качества сети: последний опрос базы дольше 6 секунд.
   bool _networkLooksSlow = false;
 
-  /// Слой выбирается сам: ночь — тёмная карта, слабая сеть — лёгкая «Схема»,
-  /// иначе — топо (лучше всего читается на воде и в лесу).
+  /// Слой выбирается сам, переключателя вручную нет:
+  /// по умолчанию «Топо» (лучше всего читается на воде и в лесу),
+  /// при слабой сети — лёгкая «Схема». Слой «Ночь» удалён: тайлы требуют
+  /// ключ и на телефонах не грузились.
   MapLayerType autoPickLayer() {
-    final h = moscowNow.hour;
-    if (h < 6 || h >= 21) return MapLayerType.dark;
     if (_networkLooksSlow) return MapLayerType.osm;
     return MapLayerType.topo;
   }
@@ -387,6 +419,9 @@ class AppState extends ChangeNotifier {
 
   /// Выход: сбрасывает роль и доступ, возвращает на экран входа.
   Future<void> logout() async {
+    // БАГ: раньше флаг _loggedIn не сбрасывался, и экран входа не появлялся —
+    // «Выход» выглядел как «ничего не происходит».
+    _loggedIn = false;
     judgeUnlocked = false;
     judgeCpId = null;
     role = AppRole.spectator;
@@ -464,6 +499,13 @@ class AppState extends ChangeNotifier {
 
   /// Позиция команды: живой GPS из базы, иначе интерполяция по маршруту.
   LatLng teamPosition(Team t) {
+    final fixes = lastMemberFix[t.id]?.values.toList() ?? [];
+    if (fixes.isNotEmpty) {
+      return LatLng(
+        fixes.map((p) => p.latitude).reduce((a, b) => a + b) / fixes.length,
+        fixes.map((p) => p.longitude).reduce((a, b) => a + b) / fixes.length,
+      );
+    }
     final live = liveTracks[t.id];
     if (live != null && live.isNotEmpty) return live.last;
     if (checkpoints.isEmpty) return const LatLng(62.0, 35.0);
@@ -477,6 +519,11 @@ class AppState extends ChangeNotifier {
     return LatLng(a.latitude + (b.latitude - a.latitude) * f,
         a.longitude + (b.longitude - a.longitude) * f);
   }
+
+  List<List<LatLng>> teamMemberTracks(Team t) =>
+      (liveMemberTracks[t.id]?.values ?? const <List<LatLng>>[])
+          .where((line) => line.isNotEmpty)
+          .toList();
 
   List<LatLng> teamTrack(Team t) {
     final live = liveTracks[t.id];
@@ -715,6 +762,12 @@ class AppState extends ChangeNotifier {
     required String imei,
     required double lat,
     required double lng,
+    int memberIndex = 0,
+    DateTime? fixAt,
+    double? accuracyM,
+    double? speedMps,
+    double? headingDeg,
+    double? altitudeM,
   }) async {
     pendingQueue.add({
       'team_id': teamId,
@@ -725,10 +778,22 @@ class AppState extends ChangeNotifier {
       'lat': lat,
       'lng': lng,
       'imei': imei,
+      'member_index': memberIndex,
+      // Время самого GPS-фикса отдельно от времени постановки точки в очередь.
+      'fix_at': (fixAt ?? DateTime.now()).toIso8601String(),
+      'accuracy_m': accuracyM,
+      'speed_mps': speedMps,
+      'heading_deg': headingDeg,
+      'altitude_m': altitudeM,
       'created_at': stampIso,
     });
     // Локально сразу показываем трек, чтобы не ждать облака
-    liveTracks.putIfAbsent(teamId, () => []).add(LatLng(lat, lng));
+    final point = LatLng(lat, lng);
+    liveTracks.putIfAbsent(teamId, () => []).add(point);
+    liveMemberTracks.putIfAbsent(teamId, () => {})
+        .putIfAbsent(memberIndex, () => []).add(point);
+    lastMemberFix.putIfAbsent(teamId, () => {})[memberIndex] = point;
+    lastFixAt[teamId] = fixAt ?? DateTime.now();
     await _saveQueue();
     notifyListeners();
     if (AppConfig.isOnlineEnabled) await syncPending();
@@ -815,10 +880,25 @@ class AppState extends ChangeNotifier {
 
   // ───────────────────── команды: добавление / правка ─────────────────────
 
+  /// Категория зачёта приводится к трём кодам: fem / mix / male.
+  /// Принимаем и русские слова, если их впишут в поле вручную.
+  static String _normCat(dynamic raw) {
+    final c = (raw ?? '').toString().toLowerCase();
+    if (RegExp(r'жен|fem|wom').hasMatch(c)) return 'fem';
+    if (RegExp(r'муж|male|men').hasMatch(c)) return 'male';
+    return 'mix';
+  }
+
+  /// Сколько команд в категории (для протокола и подписей).
+  int countInCat(String cat) => cat == 'all'
+      ? teams.length
+      : teams.where((t) => t.cat == cat).length;
+
   Future<void> addTeam({
     required String name,
     String members = "",
     int startNumber = 0,
+    String cat = 'mix',
   }) async {
     final base = name.trim().isEmpty ? "Команда" : name.trim();
     final id = _slug(base) +
@@ -831,6 +911,7 @@ class AppState extends ChangeNotifier {
       name: base,
       members: members,
       startNumber: startNumber,
+      cat: _normCat(cat),
       colorValue: color,
       progress: 0,
       status: "На дистанции",
@@ -847,11 +928,13 @@ class AppState extends ChangeNotifier {
     int? startNumber,
     int? colorValue,
     String? status,
+    String? cat,
   }) async {
     final t = teams.firstWhere((e) => e.id == id);
     if (name != null && name.trim().isNotEmpty) t.name = name.trim();
     if (members != null) t.members = members;
     if (startNumber != null) t.startNumber = startNumber;
+    if (cat != null) t.cat = _normCat(cat);
     if (colorValue != null) t.colorValue = colorValue;
     if (status != null) t.status = status;
     notifyListeners();
@@ -1069,7 +1152,8 @@ class AppState extends ChangeNotifier {
     try {
       // 1) GPS-треки — ТОЛЬКО новые точки (id больше курсора).
       //    Иначе каждые 15 секунд качались бы все 2000 точек заново (~150 КБ).
-      final resTracks = await _get('$_eventsUrl?select=id,team_id,lat,lng&kind=eq.5'
+      final resTracks = await _get('$_eventsUrl'
+          '?select=id,team_id,lat,lng,member_index,fix_at,created_at&kind=eq.5'
           '&id=gt.$_tracksCursor&order=id.asc&limit=500');
       if (resTracks != null &&
           resTracks.statusCode >= 200 &&
@@ -1080,7 +1164,16 @@ class AppState extends ChangeNotifier {
           final tid = row['team_id'] as String?;
           final lat = (row['lat'] as num?)?.toDouble();
           final lng = (row['lng'] as num?)?.toDouble();
+          final member = (row['member_index'] as num?)?.toInt() ?? 0;
           if (id > _tracksCursor) _tracksCursor = id;
+          if (tid != null) {
+            // время прихода точки — по нему считаем «свежесть» метки
+            final at = DateTime.tryParse((row['fix_at'] ?? row['created_at'] ?? '').toString());
+            if (at != null) {
+              final known = lastFixAt[tid];
+              if (known == null || at.isAfter(known)) lastFixAt[tid] = at;
+            }
+          }
           if (tid != null && lat != null && lng != null) {
             final list = liveTracks.putIfAbsent(tid, () => []);
             if (list.length > 3000) list.removeRange(0, list.length - 3000);
@@ -1088,8 +1181,16 @@ class AppState extends ChangeNotifier {
             if (list.isEmpty ||
                 list.last.latitude != lat ||
                 list.last.longitude != lng) {
-              list.add(LatLng(lat, lng));
+              final point = LatLng(lat, lng);
+              list.add(point);
               if (list.length > 4000) list.removeRange(0, list.length - 4000);
+              final memberLine = liveMemberTracks.putIfAbsent(tid, () => {})
+                  .putIfAbsent(member, () => []);
+              if (memberLine.isEmpty || memberLine.last.latitude != lat || memberLine.last.longitude != lng) {
+                memberLine.add(point);
+                if (memberLine.length > 4000) memberLine.removeRange(0, memberLine.length - 4000);
+              }
+              lastMemberFix.putIfAbsent(tid, () => {})[member] = point;
             }
           }
         }
@@ -1151,12 +1252,18 @@ class AppState extends ChangeNotifier {
         remoteTeamsCount = data.length;
         for (final row in data.cast<Map<String, dynamic>>()) {
           final id = row['id'].toString();
-          if (teams.any((t) => t.id == id)) continue;
+          final localTeam = teams.where((t) => t.id == id).toList();
+          if (localTeam.isNotEmpty) {
+            // Категория обновляется из справочника после ручной отправки в облако.
+            if (row['cat'] != null) localTeam.first.cat = _normCat(row['cat']);
+            continue;
+          }
           teams.add(Team(
             id: id,
             name: (row['name'] ?? id).toString(),
             members: (row['members'] ?? '').toString(),
             startNumber: (row['start_number'] as num?)?.toInt() ?? 0,
+            cat: _normCat(row['cat']),
             colorValue:
                 (row['color'] as num?)?.toInt() ?? TokeData.teamColors[0],
             progress: 0,
@@ -1271,9 +1378,12 @@ class AppState extends ChangeNotifier {
             liveTracks.putIfAbsent(team.id, () => []).add(LatLng(ev.lat!, ev.lng!));
           }
           break;
-        case 4: // ручная отметка
-          logEntries.insert(0, "${ev.timeLabel} — ${team.title}: ${ev.comment}");
-          _trimLog();
+        case 4: // SOS СНЯТ
+          if (team.status.contains('SOS')) {
+            team.status = "На дистанции";
+            logEntries.insert(0, "${ev.timeLabel} — ${team.title}: SOS СНЯТ (с другого устройства)");
+            _trimLog();
+          }
           break;
       }
     }
@@ -1455,7 +1565,7 @@ class AppState extends ChangeNotifier {
   DateTime? _lastPointAt;
 
   Future<String?> startRiderTracking(
-      {required String teamId, required String imei}) async {
+      {required String teamId, required String imei, int memberIndex = 0}) async {
     LocationPermission perm = await Geolocator.checkPermission();
     if (perm == LocationPermission.denied) {
       perm = await Geolocator.requestPermission();
@@ -1470,6 +1580,7 @@ class AppState extends ChangeNotifier {
 
     riderTeamId = teamId;
     riderImei = imei;
+    riderMemberIndex = memberIndex == 1 ? 1 : 0;
     riderTracking = true;
     riderPoints = 0;
     notifyListeners();
@@ -1510,6 +1621,12 @@ class AppState extends ChangeNotifier {
         imei: riderImei,
         lat: pos.latitude,
         lng: pos.longitude,
+        memberIndex: riderMemberIndex,
+        fixAt: pos.timestamp,
+        accuracyM: pos.accuracy,
+        speedMps: pos.speed,
+        headingDeg: pos.heading,
+        altitudeM: pos.altitude,
       );
     }, onError: (e) {
       logEntries.insert(0, "$liveClockLabel — GPS: ошибка $e");
@@ -1547,6 +1664,7 @@ class AppState extends ChangeNotifier {
     if (riderTracking) {
       await prefs.setString('toke_rider_team', riderTeamId);
       await prefs.setString('toke_rider_imei', riderImei);
+      await prefs.setInt('toke_rider_member', riderMemberIndex);
     }
   }
 
@@ -1556,13 +1674,14 @@ class AppState extends ChangeNotifier {
     if (prefs.getBool('toke_rider_on') != true) return null;
     final teamId = prefs.getString('toke_rider_team') ?? '';
     final imei = prefs.getString('toke_rider_imei') ?? '';
+    final memberIndex = prefs.getInt('toke_rider_member') ?? 0;
     if (teamId.isEmpty) return null;
     final perm = await Geolocator.checkPermission();
     if (perm == LocationPermission.denied ||
         perm == LocationPermission.deniedForever) {
       return "Трекер был включён, но GPS-разрешение отозвано";
     }
-    return startRiderTracking(teamId: teamId, imei: imei);
+    return startRiderTracking(teamId: teamId, imei: imei, memberIndex: memberIndex);
   }
 
   Future<void> _recordRiderPoint() async {
@@ -1580,6 +1699,12 @@ class AppState extends ChangeNotifier {
         imei: riderImei,
         lat: pos.latitude,
         lng: pos.longitude,
+        memberIndex: riderMemberIndex,
+        fixAt: pos.timestamp,
+        accuracyM: pos.accuracy,
+        speedMps: pos.speed,
+        headingDeg: pos.heading,
+        altitudeM: pos.altitude,
       );
     } catch (e) {
       logEntries.insert(0, "$liveClockLabel — GPS: точка не получена ($e)");

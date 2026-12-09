@@ -79,7 +79,8 @@ Future<void> showTeamEditor(BuildContext context, AppState state, [String? teamI
   final nameCtrl = TextEditingController(text: existing?.name ?? "");
   final numCtrl =
       TextEditingController(text: existing == null ? "" : "${existing.startNumber}");
-  final memCtrl = TextEditingController(text: existing?.members ?? "");
+  final memCtrl = TextEditingController(text: existing?.members ?? "Участник 1, Участник 2");
+  String cat = existing?.cat ?? 'mix';
 
   await showDialog(
     context: context,
@@ -107,8 +108,22 @@ Future<void> showTeamEditor(BuildContext context, AppState state, [String? teamI
               TextField(
                   controller: memCtrl,
                   decoration: const InputDecoration(
-                      labelText: "Участники / примечание",
+                      labelText: "Два участника (имена)",
+                      helperText: "У команды два человека, у каждого свой телефон с трекером",
                       border: OutlineInputBorder())),
+              const SizedBox(height: 8),
+              DropdownButtonFormField<String>(
+                value: cat,
+                decoration: const InputDecoration(
+                    labelText: "Категория награждения",
+                    border: OutlineInputBorder()),
+                items: const [
+                  DropdownMenuItem(value: 'mix', child: Text('Смешанная (мужчина + женщина)')),
+                  DropdownMenuItem(value: 'fem', child: Text('Женская (две женщины)')),
+                  DropdownMenuItem(value: 'male', child: Text('Мужская (двое мужчин)')),
+                ],
+                onChanged: (v) { if (v != null) cat = v; },
+              ),
             ],
           ),
         ),
@@ -143,17 +158,30 @@ Future<void> showTeamEditor(BuildContext context, AppState state, [String? teamI
             onPressed: () => Navigator.pop(ctx), child: const Text("Отмена")),
         ElevatedButton(
           onPressed: () async {
+            final people = memCtrl.text
+                .split(RegExp(r'[,;\n]+'))
+                .map((e) => e.trim())
+                .where((e) => e.isNotEmpty)
+                .toList();
+            if (people.length != 2) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text("Укажите ровно двух участников через запятую")),
+              );
+              return;
+            }
             final num = int.tryParse(numCtrl.text) ?? 0;
             if (existing == null) {
               await state.addTeam(
                   name: nameCtrl.text,
                   members: memCtrl.text,
-                  startNumber: num);
+                  startNumber: num,
+                  cat: cat);
             } else {
               await state.updateTeam(existing.id,
                   name: nameCtrl.text,
                   members: memCtrl.text,
-                  startNumber: num);
+                  startNumber: num,
+                  cat: cat);
             }
             if (ctx.mounted) Navigator.pop(ctx);
           },

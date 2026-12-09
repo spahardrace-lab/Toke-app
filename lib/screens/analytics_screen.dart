@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../state/app_state.dart';
+import '../models/models.dart';
 
 /// ШТАБ: максимум данных для организатора на компьютере.
 /// Скорости, переходы, отставания, лучшие результаты, подозрительные команды.
@@ -18,7 +19,32 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
   int? _view;
   int get view => _view ?? _startView;
   set view(int v) => _view = v;
-  int get _startView => widget.recordsOnly ? 2 : 0;
+  int get _startView => widget.recordsOnly ? 4 : 0;
+
+  /// Зачёт: all — общий, fem — женские, mix — смешанные, male — мужские.
+  String cat = 'all';
+
+  /// Второй зачёт для сравнения (null — сравнение выключено).
+  String? catB;
+
+  static const catLabels = {
+    'all': 'Общий зачёт',
+    'mix': 'Смешанные',
+    'fem': 'Женские',
+    'male': 'Мужские',
+  };
+  static const catColors = {
+    'all': Color(0xFF0E4A7A),
+    'mix': Color(0xFF8338EC),
+    'fem': Color(0xFFC2185B),
+    'male': Color(0xFF0A7AB8),
+  };
+  static const catShort = {
+    'all': 'общий',
+    'mix': 'смеш',
+    'fem': 'жен',
+    'male': 'муж',
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -72,11 +98,13 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
             SegmentedButton<int>(
               segments: widget.recordsOnly
                   ? const [
+                      ButtonSegment(value: 4, label: Text("Итоги")),
                       ButtonSegment(value: 2, label: Text("Рекорды")),
                       ButtonSegment(value: 1, label: Text("Переходы")),
                       ButtonSegment(value: 0, label: Text("Кто где")),
                     ]
                   : const [
+                      ButtonSegment(value: 4, label: Text("Итоги")),
                       ButtonSegment(value: 0, label: Text("Сводка")),
                       ButtonSegment(value: 1, label: Text("Переходы")),
                       ButtonSegment(value: 2, label: Text("Рекорды")),
@@ -86,6 +114,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
               onSelectionChanged: (s) => setState(() => view = s.first),
             ),
             const SizedBox(height: 12),
+            if (view == 4) ..._protocol(state),
             if (view == 0) ..._summary(stats),
             if (view == 1) ..._legs(state),
             if (view == 2) ..._records(state, stats),
@@ -268,6 +297,158 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
           ),
         ),
     ];
+  }
+
+
+  // ───────────────────────── протоколы награждения ─────────────────────────
+  List<Widget> _protocol(AppState state) {
+    final sorted = [...state.teams]..sort((a, b) {
+      final km = state.kmFor(b).compareTo(state.kmFor(a));
+      if (km != 0) return km;
+      return a.startNumber.compareTo(b.startNumber);
+    });
+    final allPlaces = <String, int>{};
+    for (var i = 0; i < sorted.length; i++) {
+      allPlaces[sorted[i].id] = i + 1;
+    }
+    final inCat = cat == 'all'
+        ? sorted
+        : sorted.where((t) => t.cat == cat).toList();
+    final catPlaces = <String, int>{};
+    for (var i = 0; i < inCat.length; i++) {
+      catPlaces[inCat[i].id] = i + 1;
+    }
+    final compared = catB == null
+        ? <Team>[]
+        : (catB == 'all'
+            ? sorted
+            : sorted.where((t) => t.cat == catB).toList());
+    final comparedPlaces = <String, int>{};
+    for (var i = 0; i < compared.length; i++) {
+      comparedPlaces[compared[i].id] = i + 1;
+    }
+
+    return [
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('ИТОГИ ПО ЗАЧЁТАМ',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900)),
+            const SizedBox(height: 3),
+            const Text('Общий протокол включает все команды. Отдельные категории — для награждения.',
+                style: TextStyle(fontSize: 12, color: Colors.black54)),
+            const SizedBox(height: 10),
+            Wrap(spacing: 6, runSpacing: 6, children: [
+              for (final key in ['all', 'mix', 'fem', 'male'])
+                ChoiceChip(
+                  label: Text('${catLabels[key]}${key == 'all' ? '' : ' (${state.countInCat(key!)})'}'),
+                  selected: cat == key,
+                  selectedColor: catColors[key]!.withOpacity(.18),
+                  onSelected: (_) => setState(() => cat = key),
+                ),
+            ]),
+          ]),
+        ),
+      ),
+      const SizedBox(height: 10),
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(catLabels[cat] ?? 'Зачёт',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900,
+                    color: catColors[cat])),
+            Text(cat == 'all'
+                ? '${inCat.length} команд • абсолютный зачёт'
+                : '${inCat.length} команд • место в общем зачёте указано в скобках',
+                style: const TextStyle(fontSize: 11, color: Colors.black54)),
+            const SizedBox(height: 8),
+            if (inCat.isEmpty)
+              const Text('В этой категории пока нет команд.'),
+            for (var i = 0; i < inCat.length; i++)
+              _protocolRow(state, inCat[i], catPlaces[inCat[i].id]!, allPlaces[inCat[i].id]!),
+          ]),
+        ),
+      ),
+      const SizedBox(height: 10),
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('СРАВНИТЬ ЗАЧЁТЫ',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900)),
+            const Text('Покажем рядом места команды в двух протоколах.',
+                style: TextStyle(fontSize: 11, color: Colors.black54)),
+            const SizedBox(height: 8),
+            Wrap(spacing: 6, children: [
+              for (final key in ['all', 'mix', 'fem', 'male'])
+                ChoiceChip(
+                  label: Text(catShort[key]!),
+                  selected: catB == key,
+                  onSelected: (_) => setState(() => catB = catB == key ? null : key),
+                ),
+            ]),
+            const SizedBox(height: 8),
+            if (catB == null)
+              const Text('Выберите второй зачёт для сравнения.',
+                  style: TextStyle(fontSize: 12, color: Colors.black54))
+            else ...[
+              Row(children: [
+                const Expanded(child: Text('Команда', style: TextStyle(fontWeight: FontWeight.bold))),
+                SizedBox(width: 74, child: Text(catLabels[cat]!, textAlign: TextAlign.center,
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
+                const SizedBox(width: 20, child: Text('→', textAlign: TextAlign.center)),
+                SizedBox(width: 74, child: Text(catLabels[catB]!, textAlign: TextAlign.center,
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
+              ]),
+              const Divider(height: 12),
+              for (final t in sorted)
+                if (catPlaces.containsKey(t.id) || comparedPlaces.containsKey(t.id))
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 5),
+                    child: Row(children: [
+                      Expanded(child: Text(t.title, overflow: TextOverflow.ellipsis)),
+                      SizedBox(width: 74, child: Text(catPlaces[t.id]?.toString() ?? '—', textAlign: TextAlign.center)),
+                      const SizedBox(width: 20, child: Text('→', textAlign: TextAlign.center)),
+                      SizedBox(width: 74, child: Text(comparedPlaces[t.id]?.toString() ?? '—', textAlign: TextAlign.center)),
+                    ]),
+                  ),
+            ],
+          ]),
+        ),
+      ),
+    ];
+  }
+
+  Widget _protocolRow(AppState state, Team team, int place, int overall) {
+    final medalColor = place == 1
+        ? const Color(0xFFD9A21B)
+        : place == 2
+            ? const Color(0xFF8A98A6)
+            : place == 3
+                ? const Color(0xFFB87443)
+                : const Color(0xFF0E4A7A);
+    final categoryLabel = catLabels[team.cat] ?? 'Смешанные';
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0xFFE7EDF3)))),
+      child: Row(children: [
+        CircleAvatar(radius: 13, backgroundColor: medalColor,
+            child: Text('$place', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold))),
+        const SizedBox(width: 9),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(team.title, style: const TextStyle(fontWeight: FontWeight.w700)),
+          Text('$categoryLabel • ${team.status}', style: const TextStyle(fontSize: 10.5, color: Colors.black54), maxLines: 1, overflow: TextOverflow.ellipsis),
+        ])),
+        const SizedBox(width: 5),
+        Text('${state.kmFor(team).toStringAsFixed(0)} км', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+        if (cat != 'all') ...[
+          const SizedBox(width: 8),
+          Text('($overall)', style: const TextStyle(fontSize: 12, color: Colors.black54)),
+        ],
+      ]),
+    );
   }
 
   // ───────────────────────── тревоги ─────────────────────────

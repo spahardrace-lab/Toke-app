@@ -47,17 +47,6 @@ const Map<MapLayerType, TileSource> kTileSources = {
     "© Esri World Imagery",
     18,
   ),
-  MapLayerType.dark: TileSource(
-    "Ночь",
-    [
-      "https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
-      "https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
-      "https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
-      "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-    ],
-    "© CARTO / OpenStreetMap",
-    19,
-  ),
 };
 
 class MapScreen extends StatelessWidget {
@@ -73,44 +62,6 @@ class MapScreen extends StatelessWidget {
   void _denied(BuildContext ctx) => ScaffoldMessenger.of(ctx).showSnackBar(
       const SnackBar(content: Text("Правка доступна только в роли «Штаб». "
           "Сменить роль — кнопка 👤 в шапке.")));
-
-  /// Маленькая кнопка «снять SOS»: подтверждение, чтобы не сбросить случайно.
-  Future<void> _clearSos(BuildContext context) async {
-    final sosTeams = state.teams.where((t) => t.status.contains('SOS')).toList();
-    if (sosTeams.isEmpty) return;
-    final target = await showDialog<Team>(
-      context: context,
-      builder: (ctx) => SimpleDialog(
-        title: const Text("Снять сигнал SOS"),
-        children: [
-          for (final t in sosTeams)
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(ctx, t),
-              child: Text("${t.title} — ${state.kmFor(t)} км"),
-            ),
-        ],
-      ),
-    );
-    if (target == null || !context.mounted) return;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text("Снять SOS у ${target.title}?"),
-        content: const Text(
-            "Статус команды вернётся в «На дистанции». "
-            "Снимайте только когда убедились, что помощь не нужна."),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text("Отмена")),
-          ElevatedButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text("Снять SOS")),
-        ],
-      ),
-    );
-    if (ok == true) await state.clearSos(target.id);
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -181,18 +132,43 @@ class MapScreen extends StatelessWidget {
             continue;
           }
           final sos = t.status.contains("SOS");
+          // Нет свежих точек с телефона команды — метка серая:
+          // на карте видно, что здесь команда была, а не что она здесь.
+          final stale = !state.hasFreshFix(t.id);
+          final age = state.fixAgeMinutes(t.id);
           markers.add(Marker(
             point: state.teamPosition(t),
-            width: 42,
-            height: 42,
+            width: 46,
+            height: 46,
             child: GestureDetector(
               onTap: () => state.canEdit
                   ? showTeamSheet(context, state, t.id)
                   : _denied(context),
-              child: CircleAvatar(
-                backgroundColor: Color(t.colorValue),
-                child: Icon(sos ? Icons.warning : Icons.kitesurfing,
-                    color: Colors.white, size: 18),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  CircleAvatar(
+                    radius: 16,
+                    backgroundColor:
+                        stale ? const Color(0xFF9AA9B8) : Color(t.colorValue),
+                    child: Icon(sos ? Icons.warning : Icons.kitesurfing,
+                        color: Colors.white, size: 17),
+                  ),
+                  if (stale)
+                    Container(
+                      padding:
+                          const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withOpacity(0.9),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(
+                        age == null ? "нет данных" : "нет данных · $age мин",
+                        style: const TextStyle(
+                            fontSize: 8, color: Color(0xFF5B7288)),
+                      ),
+                    ),
+                ],
               ),
             ),
           ));
@@ -207,10 +183,24 @@ class MapScreen extends StatelessWidget {
               !state.selectedTeamIds.contains(t.id)) {
             continue;
           }
-          polylines.add(Polyline(
-              points: state.teamTrack(t),
-              color: Color(t.colorValue),
-              strokeWidth: 4));
+          final stale = !state.hasFreshFix(t.id);
+          final memberLines = state.teamMemberTracks(t);
+          if (memberLines.isEmpty) {
+            polylines.add(Polyline(
+                points: state.teamTrack(t),
+                color: stale ? const Color(0xFF9AA9B8) : Color(t.colorValue),
+                strokeWidth: stale ? 2.5 : 4));
+          } else {
+            // Две отдельные линии — по одной на каждый телефон/участника.
+            for (var i = 0; i < memberLines.length; i++) {
+              polylines.add(Polyline(
+                  points: memberLines[i],
+                  color: stale
+                      ? const Color(0xFF9AA9B8)
+                      : Color(t.colorValue).withOpacity(i == 0 ? 1 : .58),
+                  strokeWidth: stale ? 2.5 : (i == 0 ? 4 : 3)));
+            }
+          }
         }
 
         return Column(
@@ -268,7 +258,7 @@ class MapScreen extends StatelessWidget {
                     ),
                   ),
                   // Слой выбирается автоматически (см. AppState.autoPickLayer):
-                  // при слабой сети — лёгкая «Схема», ночью — тёмная.
+                  // по умолчанию «Топо», при слабой сети — лёгкая «Схема».
                   Positioned(
                     top: 10,
                     right: 10,
@@ -286,30 +276,6 @@ class MapScreen extends StatelessWidget {
                       ),
                     ),
                   ),
-                  // Маленькая кнопка снятия SOS — чтобы не нажать случайно
-                  // снимать SOS с карты может только штаб:
-                  // у судьи для этого своя кнопка на его экране
-                  if (state.role == AppRole.staff &&
-                      state.teams.any((t) => t.status.contains('SOS')))
-                    Positioned(
-                      bottom: 34,
-                      right: 10,
-                      child: SizedBox(
-                        height: 30,
-                        child: OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(horizontal: 8),
-                            backgroundColor: Colors.white,
-                            foregroundColor: Colors.red.shade800,
-                            side: BorderSide(color: Colors.red.shade300),
-                            textStyle: const TextStyle(fontSize: 11),
-                          ),
-                          onPressed: () => _clearSos(context),
-                          icon: const Icon(Icons.check_circle_outline, size: 14),
-                          label: const Text("снять SOS"),
-                        ),
-                      ),
-                    ),
                 ],
               ),
             ),
@@ -414,9 +380,14 @@ class MapScreen extends StatelessWidget {
                       ),
                     ),
                   ),
+                  // В карточке SOS — маленькая кнопка «помощь не нужна»
+                  // (её видит только штаб: у судьи своя кнопка на его экране).
                   for (final t in _visibleTeams(state))
                     SizedBox(
-                      width: 230,
+                      width: state.role == AppRole.staff &&
+                              t.status.contains('SOS')
+                          ? 250
+                          : 230,
                       child: Card(
                         color: state.selectedTeamIds.contains(t.id)
                             ? Colors.blue.shade50
@@ -427,8 +398,38 @@ class MapScreen extends StatelessWidget {
                           title: Text(t.title,
                               style:
                                   const TextStyle(fontWeight: FontWeight.bold)),
-                          subtitle: Text(
-                              "${state.kmFor(t)} км • ${t.status}\nслед. ${state.nextCp(t).shortName}"),
+                          subtitle: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                  "${state.kmFor(t)} км • ${t.status}\nслед. ${state.nextCp(t).shortName}"),
+                              if (state.role == AppRole.staff &&
+                                  t.status.contains('SOS'))
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 2),
+                                  child: SizedBox(
+                                    height: 24,
+                                    child: OutlinedButton.icon(
+                                      style: OutlinedButton.styleFrom(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 6),
+                                        backgroundColor: Colors.white,
+                                        foregroundColor: Colors.green.shade800,
+                                        side: BorderSide(
+                                            color: Colors.green.shade300),
+                                        textStyle:
+                                            const TextStyle(fontSize: 10.5),
+                                      ),
+                                      onPressed: () => _clearSosFor(context, t),
+                                      icon: const Icon(Icons.check_circle_outline,
+                                          size: 13),
+                                      label: const Text("помощь не нужна"),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
                           onTap: () => state.toggleTeamFilter(t.id),
                           onLongPress: () => state.canEdit
                               ? showTeamSheet(context, state, t.id)
