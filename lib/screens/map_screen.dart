@@ -281,22 +281,44 @@ class MapScreen extends StatelessWidget {
                       ),
                     ),
                   ),
-                  // Слой выбирается автоматически (см. AppState.autoPickLayer):
-                  // по умолчанию «Топо», при слабой сети — лёгкая «Схема».
+                  // Видимый переключатель слоя; выбранная подложка сохраняется.
                   Positioned(
                     top: 10,
                     right: 10,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.85),
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(color: Colors.black12)),
-                      child: Text(
-                        "слой: ${kTileSources[state.mapLayer]!.name}",
-                        style: const TextStyle(
-                            fontSize: 10, fontWeight: FontWeight.w600),
+                    child: PopupMenuButton<MapLayerType>(
+                      tooltip: 'Выбрать слой карты',
+                      initialValue: state.mapLayer,
+                      onSelected: state.setMapLayer,
+                      itemBuilder: (_) => MapLayerType.values
+                          .map((layer) => PopupMenuItem<MapLayerType>(
+                                value: layer,
+                                child: Text(kTileSources[layer]!.name),
+                              ))
+                          .toList(),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withOpacity(0.94),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: Colors.black26),
+                          boxShadow: const [
+                            BoxShadow(color: Colors.black12, blurRadius: 4),
+                          ],
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.layers_outlined, size: 17),
+                            const SizedBox(width: 5),
+                            Text(
+                              kTileSources[state.mapLayer]!.name,
+                              style: const TextStyle(
+                                  fontSize: 12, fontWeight: FontWeight.w700),
+                            ),
+                            const Icon(Icons.arrow_drop_down, size: 18),
+                          ],
+                        ),
                       ),
                     ),
                   ),
