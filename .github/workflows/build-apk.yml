@@ -179,14 +179,15 @@ jobs:
           # Эти строки есть только в актуальной версии. Если их нет, файл
           # старый и сборка упадёт на компиляции — скажем об этом заранее.
           feats = {
-            'lib/config.dart': ['staffPassword', 'riderPassword', 'maxRealisticSpeed', 'buildStamp'],
+            'lib/config.dart': ['staffPassword', 'riderPassword', 'speedReviewThreshold', 'buildStamp'],
             'lib/state/app_state.dart': ['Future<String?> loginAs', 'Future<void> logout()', 'Future<void> clearSos',
-                                         'MapLayerType autoPickLayer', 'suspiciousLegs',
+                                         'MapLayerType mapLayer', 'setMapLayer(MapLayerType layer)', 'suspiciousLegs',
                                          'bool get needsLogin', 'bool hasFreshFix',
                                          'lastFixAt'],
-            'lib/main.dart': ['LoginScreen', 'Выход', 'buildStamp', 'Future<void> _logout()'],
+            'lib/main.dart': ['LoginScreen', 'Выход', 'Future<void> _logout()'],
             'lib/screens/map_screen.dart': ['кнопка «помощь не нужна»', 'AppRole.staff &&',
-                                           '_clearSosFor', 'hasFreshFix', 'нет данных'],
+                                           '_clearSosFor', 'hasFreshFix', 'нет данных',
+                                           'PopupMenuButton<MapLayerType>', 'setMapLayer'],
             'lib/screens/rider_screen.dart': ['_HoldToSosButton', 'SOS ПОДАН'],
             'lib/screens/settings_screen.dart': ['kind == 5', 'acked=true'],
             'lib/screens/judge_screen.dart': ['clearSos'],
@@ -363,7 +364,8 @@ jobs:
             echo "ролей в main: $ROLES (должно быть больше 10)"
             echo ""
             echo "Проверка на телефоне: в шапке должно быть"
-            echo "  v1.9.6+21   и   ЖЁЛТАЯ ПЛАШКА «$STAMP»"
+            APP_VER=$(grep '^version:' pubspec.yaml | sed 's/version: //')
+            echo "  v$APP_VER   и   ЖЁЛТАЯ ПЛАШКА «$STAMP»"
             echo "Если плашки нет — установлен старый main.dart."
           } > "build/app/outputs/flutter-apk/ЧТО-ВНУТРИ.txt"
           cat "build/app/outputs/flutter-apk/ЧТО-ВНУТРИ.txt"
