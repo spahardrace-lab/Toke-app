@@ -63,6 +63,30 @@ class MapScreen extends StatelessWidget {
       const SnackBar(content: Text("Правка доступна только в роли «Штаб». "
           "Сменить роль — кнопка 👤 в шапке.")));
 
+  /// Снятие SOS штабом требует явного подтверждения и оставляет запись в журнале.
+  Future<void> _clearSosFor(BuildContext context, Team team) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text("Снять SOS?"),
+        content: Text(
+            "Подтвердите, что помощь команде «${team.title}» больше не нужна. "
+            "В журнал уйдёт запись «SOS снят»."),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text("Оставить SOS"),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text("Снять SOS"),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) await state.clearSos(team.id);
+  }
+
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
@@ -446,3 +470,4 @@ class MapScreen extends StatelessWidget {
     );
   }
 }
+
