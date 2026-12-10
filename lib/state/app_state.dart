@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:geolocator_android/geolocator_android.dart';
@@ -11,9 +12,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../config.dart';
 import '../data/toke_data.dart';
 import '../models/models.dart';
-
-/// Слой карты. «Ночь» убран: тёмные тайлы требуют ключ и на телефоне не грузятся.
-enum MapLayerType { osm, satellite, topo }
 
 /// Тип записи так, как она лежит в Supabase (таблица `events`).
 ///   0 — приход на КП, 1 — уход с КП, 2 — ночёвка, 3 — 🆘 SOS,
@@ -97,6 +95,19 @@ extension AppRoleInfo on AppRole {
 /// Состояние приложения: команды, КП, журнал, симуляция,
 /// офлайн-очередь, двусторонняя синхронизация с Supabase и правки справочников.
 class AppState extends ChangeNotifier {
+  /// Активная подложка карты; выбор хранится на устройстве.
+  MapLayerType mapLayer = MapLayerType.topo;
+
+  Future<void> setMapLayer(MapLayerType layer) async {
+    if (mapLayer == layer) return;
+    mapLayer = layer;
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('toke_map_layer', layer.name);
+    } catch (_) {}
+  }
+
   /// Справочники берём из TokeData, но держим «живыми» — их можно править.
   List<Checkpoint> checkpoints = List<Checkpoint>.from(TokeData.checkpoints);
   List<Team> teams = TokeData.seedTeams();
@@ -115,7 +126,6 @@ class AppState extends ChangeNotifier {
   Timer? _simTimer;
   bool get simulating => _simTimer != null;
 
-  MapLayerType mapLayer = MapLayerType.topo;
   bool judgeUnlocked = false;
 
   /// null = главный судья (все КП), иначе ID конкретного КП
@@ -145,6 +155,8 @@ class AppState extends ChangeNotifier {
   /// Раздельные линии обоих участников: ключ команды → номер участника → точки.
   final Map<String, Map<int, List<LatLng>>> liveMemberTracks = {};
   final Map<String, Map<int, LatLng>> lastMemberFix = {};
+  /// Время последнего фикса каждого отдельного участника.
+  final Map<String, Map<int, DateTime>> lastMemberFixAt = {};
 
   /// Когда от команды последний раз приходила точка трека (по данным базы).
   /// Нужно, чтобы на карте видеть: метка стоит там, где команда БЫЛА,
@@ -171,10 +183,10 @@ class AppState extends ChangeNotifier {
   int _eventsCursor = 0;
   DateTime? _dirsFetchedAt;
   Timer? _liveTimer;
+  Timer? _queueTimer;
 
   /// Активные таймеры на КП: ключ "cpId_teamId" -> время прихода
   Map<String, DateTime> activeCpTimers = {};
-  Timer? _uiTickTimer;
 
   /// GPS-трекер гонщика (переживает уход со вкладки)
   bool riderTracking = false;
@@ -188,8 +200,6 @@ class AppState extends ChangeNotifier {
   AppState() {
     _loadLocal();
     _resumeLater();
-    _uiTickTimer =
-        Timer.periodic(const Duration(seconds: 1), (_) => notifyListeners());
     if (AppConfig.isOnlineEnabled) {
       pullFromCloud();
       // 60 секунд — компромисс: свежесть треков и трафик.
@@ -198,7 +208,7 @@ class AppState extends ChangeNotifier {
           const Duration(seconds: AppConfig.pollSeconds),
           (_) => pullFromCloud());
       // офлайн-очередь пробуем досылать чаще, чем опрашиваем базу
-      Timer.periodic(const Duration(seconds: 20), (_) {
+      _queueTimer = Timer.periodic(const Duration(seconds: 20), (_) {
         if (pendingQueue.isNotEmpty) syncPending();
       });
     }
@@ -219,6 +229,12 @@ class AppState extends ChangeNotifier {
   Future<void> _loadLocal() async {
     try {
       final prefs = await SharedPreferences.getInstance();
+
+      final savedLayer = prefs.getString('toke_map_layer');
+      mapLayer = MapLayerType.values.firstWhere(
+        (layer) => layer.name == savedLayer,
+        orElse: () => MapLayerType.topo,
+      );
 
       final rawQueue = prefs.getString('toke_pending_queue');
       if (rawQueue != null) {
@@ -331,31 +347,7 @@ class AppState extends ChangeNotifier {
       );
 
   // ───────────────────────────── карта / слои ─────────────────────────────
-
-  /// Грубая оценка качества сети: последний опрос базы дольше 6 секунд.
-  bool _networkLooksSlow = false;
-
-  /// Слой выбирается сам, переключателя вручную нет:
-  /// по умолчанию «Топо» (лучше всего читается на воде и в лесу),
-  /// при слабой сети — лёгкая «Схема». Слой «Ночь» удалён: тайлы требуют
-  /// ключ и на телефонах не грузились.
-  MapLayerType autoPickLayer() {
-    if (_networkLooksSlow) return MapLayerType.osm;
-    return MapLayerType.topo;
-  }
-
-  /// Применить автоматический слой (вызывается после опроса базы и при старте).
-  void applyAutoLayer() {
-    final l = autoPickLayer();
-    if (l == mapLayer) return;
-    mapLayer = l;
-    notifyListeners();
-  }
-
-  void setMapLayer(MapLayerType layer) {
-    mapLayer = layer;
-    notifyListeners();
-  }
+  // Базовая карта загружена в приложение: для подложки не нужен VPN/интернет.
 
   // ─────────────────────────────── судья ───────────────────────────────
 
@@ -499,14 +491,22 @@ class AppState extends ChangeNotifier {
     return "${day.toString().padLeft(2, '0')}.03 ${hh.toString().padLeft(2, '0')}:${mm.toString().padLeft(2, '0')}";
   }
 
-  /// Позиция команды: живой GPS из базы, иначе интерполяция по маршруту.
+  /// Точка последнего полученного GPS-фикса одного участника.
+  /// Не усредняем трекеры команды: это две независимые GPS-позиции.
   LatLng teamPosition(Team t) {
-    final fixes = lastMemberFix[t.id]?.values.toList() ?? [];
-    if (fixes.isNotEmpty) {
-      return LatLng(
-        fixes.map((p) => p.latitude).reduce((a, b) => a + b) / fixes.length,
-        fixes.map((p) => p.longitude).reduce((a, b) => a + b) / fixes.length,
-      );
+    final fixes = lastMemberFix[t.id];
+    if (fixes != null && fixes.isNotEmpty) {
+      final times = lastMemberFixAt[t.id] ?? const <int, DateTime>{};
+      var selected = fixes.entries.first;
+      for (final entry in fixes.entries.skip(1)) {
+        final currentAt = times[entry.key];
+        final selectedAt = times[selected.key];
+        if (currentAt != null &&
+            (selectedAt == null || currentAt.isAfter(selectedAt))) {
+          selected = entry;
+        }
+      }
+      return selected.value;
     }
     final live = liveTracks[t.id];
     if (live != null && live.isNotEmpty) return live.last;
@@ -771,6 +771,7 @@ class AppState extends ChangeNotifier {
     double? headingDeg,
     double? altitudeM,
   }) async {
+    final pointAt = fixAt ?? DateTime.now();
     pendingQueue.add({
       'team_id': teamId,
       'cp_id': 0,
@@ -782,7 +783,7 @@ class AppState extends ChangeNotifier {
       'imei': imei,
       'member_index': memberIndex,
       // Время самого GPS-фикса отдельно от времени постановки точки в очередь.
-      'fix_at': (fixAt ?? DateTime.now()).toIso8601String(),
+      'fix_at': pointAt.toIso8601String(),
       'accuracy_m': accuracyM,
       'speed_mps': speedMps,
       'heading_deg': headingDeg,
@@ -795,7 +796,8 @@ class AppState extends ChangeNotifier {
     liveMemberTracks.putIfAbsent(teamId, () => {})
         .putIfAbsent(memberIndex, () => []).add(point);
     lastMemberFix.putIfAbsent(teamId, () => {})[memberIndex] = point;
-    lastFixAt[teamId] = fixAt ?? DateTime.now();
+    lastMemberFixAt.putIfAbsent(teamId, () => {})[memberIndex] = pointAt;
+    lastFixAt[teamId] = pointAt;
     await _saveQueue();
     notifyListeners();
     if (AppConfig.isOnlineEnabled) await syncPending();
@@ -1116,18 +1118,24 @@ class AppState extends ChangeNotifier {
     final snapshot = List<Map<String, dynamic>>.from(pendingQueue);
     final batch = snapshot.take(60).toList();
     final sent = <Map<String, dynamic>>{};
-    for (final item in batch) {
-      final res = await _post(_eventsUrl, item);
-      if (res == null) {
-        lastErr = networkError;
-      } else if (res.statusCode < 200 || res.statusCode >= 300) {
-        lastErr = 'HTTP ${res.statusCode}: ${res.body}';
-      } else {
-        sent.add(item);
-        sentCount++;
+    try {
+      for (final item in batch) {
+        final res = await _post(_eventsUrl, item);
+        if (res == null) {
+          lastErr = networkError ?? 'Нет ответа от сервера';
+        } else if (res.statusCode < 200 || res.statusCode >= 300) {
+          lastErr = 'HTTP ${res.statusCode}: ${res.body}';
+        } else {
+          sent.add(item);
+          sentCount++;
+        }
       }
+    } catch (e) {
+      // Ошибка одной отправки не должна оставлять очередь навсегда в состоянии «Отправка».
+      lastErr = e.toString();
+      networkError = lastErr;
     }
-    // удаляем по одной записи — новые, добавленные во время отправки, остаются
+    // Удаляем только подтверждённые записи; остальные останутся в очереди.
     for (final item in sent) {
       pendingQueue.remove(item);
     }
@@ -1135,8 +1143,10 @@ class AppState extends ChangeNotifier {
     syncing = false;
     if (pendingQueue.isEmpty) {
       lastSyncStatus = 'Отправлено ✅ ($sentCount)';
+    } else if (lastErr == null) {
+      lastSyncStatus = 'Отправлено ${sent.length}; осталось ${pendingQueue.length}';
     } else {
-      lastSyncStatus = 'Не ушло ${pendingQueue.length}: ${lastErr ?? ""}';
+      lastSyncStatus = 'Не ушло ${pendingQueue.length}: $lastErr';
       logEntries.insert(0, "$clockLabel — связь: $lastSyncStatus");
       _trimLog();
     }
@@ -1150,7 +1160,6 @@ class AppState extends ChangeNotifier {
     if (!AppConfig.isOnlineEnabled) return;
     if (_pulling) return; // не накладываем опросы друг на друга
     _pulling = true;
-    final t0 = DateTime.now();
     try {
       // 1) GPS-треки — ТОЛЬКО новые точки (id больше курсора).
       //    Иначе каждые 15 секунд качались бы все 2000 точек заново (~150 КБ).
@@ -1174,6 +1183,7 @@ class AppState extends ChangeNotifier {
             if (at != null) {
               final known = lastFixAt[tid];
               if (known == null || at.isAfter(known)) lastFixAt[tid] = at;
+              lastMemberFixAt.putIfAbsent(tid, () => {})[member] = at;
             }
           }
           if (tid != null && lat != null && lng != null) {
@@ -1299,10 +1309,6 @@ class AppState extends ChangeNotifier {
         }
       }
 
-      // если база отвечала дольше 6 секунд — сеть слабая, карту облегчаем
-      _networkLooksSlow =
-          DateTime.now().difference(t0).inSeconds > 6;
-      applyAutoLayer();
       notifyListeners();
       _pulling = false;
     } catch (e) {
@@ -1511,11 +1517,15 @@ class AppState extends ChangeNotifier {
 
   Future<void> setMyTeam(String? id) async {
     myTeamId = id;
-    final prefs = await SharedPreferences.getInstance();
-    if (id == null) {
-      await prefs.remove('toke_my_team');
-    } else {
-      await prefs.setString('toke_my_team', id);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (id == null) {
+        await prefs.remove('toke_my_team');
+      } else {
+        await prefs.setString('toke_my_team', id);
+      }
+    } catch (_) {
+      // Keep the in-memory choice usable even if local storage is temporarily unavailable.
     }
     notifyListeners();
   }
@@ -1568,16 +1578,18 @@ class AppState extends ChangeNotifier {
 
   Future<String?> startRiderTracking(
       {required String teamId, required String imei, int memberIndex = 0}) async {
-    LocationPermission perm = await Geolocator.checkPermission();
-    if (perm == LocationPermission.denied) {
-      perm = await Geolocator.requestPermission();
-    }
-    if (perm == LocationPermission.denied ||
-        perm == LocationPermission.deniedForever) {
-      return "Нет разрешения на GPS — включите геолокацию для приложения";
-    }
-    if (!await Geolocator.isLocationServiceEnabled()) {
-      return "Геолокация выключена в самом телефоне (шторка → «Геопозиция»)";
+    if (!kIsWeb) {
+      LocationPermission perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied) {
+        perm = await Geolocator.requestPermission();
+      }
+      if (perm == LocationPermission.denied ||
+          perm == LocationPermission.deniedForever) {
+        return "Нет разрешения на GPS — включите геолокацию для приложения";
+      }
+      if (!await Geolocator.isLocationServiceEnabled()) {
+        return "Геолокация выключена в самом телефоне (шторка → «Геопозиция»)";
+      }
     }
 
     riderTeamId = teamId;
@@ -1591,20 +1603,26 @@ class AppState extends ChangeNotifier {
     // первый фикс сразу — чтобы команда появилась на карте
     await _recordRiderPoint();
 
-    // поток позиций с foreground-сервисом: Android не «убивает» приложение
-    final settings = AndroidSettings(
-      accuracy: LocationAccuracy.high,
-      distanceFilter: 15, // метров: лишние дрожания GPS не пишем
-      intervalDuration: Duration(seconds: AppConfig.riderIntervalSeconds),
-      foregroundNotificationConfig: const ForegroundNotificationConfig(
-        notificationTitle: "TOKE • трекер включён",
-        notificationText: "Ваше положение передаётся в штаб. Не выключайте трекер.",
-        notificationChannelName: "Трекер гонщика",
-        enableWakeLock: true,
-        enableWifiLock: true,
-        setOngoing: true,
-      ),
-    );
+    // На Android используем foreground-сервис; браузер получает обычный
+    // web geolocation stream и предназначен прежде всего для рабочего места штаба.
+    final LocationSettings settings = kIsWeb
+        ? const LocationSettings(
+            accuracy: LocationAccuracy.high,
+            distanceFilter: 15,
+          )
+        : AndroidSettings(
+            accuracy: LocationAccuracy.high,
+            distanceFilter: 15,
+            intervalDuration: Duration(seconds: AppConfig.riderIntervalSeconds),
+            foregroundNotificationConfig: const ForegroundNotificationConfig(
+              notificationTitle: "TOKE • трекер включён",
+              notificationText: "Ваше положение передаётся в штаб. Не выключайте трекер.",
+              notificationChannelName: "Трекер гонщика",
+              enableWakeLock: true,
+              enableWifiLock: true,
+              setOngoing: true,
+            ),
+          );
     await _posSub?.cancel();
     _posSub = Geolocator.getPositionStream(locationSettings: settings)
         .listen((pos) async {
@@ -1720,7 +1738,7 @@ class AppState extends ChangeNotifier {
     _posSub?.cancel();
     _simTimer?.cancel();
     _liveTimer?.cancel();
-    _uiTickTimer?.cancel();
+    _queueTimer?.cancel();
     _riderTimer?.cancel();
     super.dispose();
   }
@@ -1766,7 +1784,8 @@ class TeamStats {
   final double lastSeenHoursAgo;
   final String status;
   final bool isStale; // нет данных слишком долго — подозрение
-  /// Переходы с физически невозможной скоростью (> 40 км/ч) — ошибка отметки.
+  /// Переходы выше контрольного порога — подсказка перепроверить отметку.
+  /// Они всё равно включены в статистику скоростей.
   final List<String> suspiciousLegs;
   final double? etaHours; // прогноз до финиша, ч
 
@@ -1844,12 +1863,11 @@ extension RaceAnalytics on AppState {
   /// Сводка по одной команде.
   TeamStats statsFor(Team t) {
     final allLegs = legsOf(t);
-    // Потолок берём из AppConfig (55 км/ч): на этом уровне едут чемпионы мира.
-    // Выше — ошибка отметки (не тот КП или сбитое время): в среднюю не идёт,
-    // но показывается в тревогах.
-    final cap = AppConfig.maxRealisticSpeed.toDouble();
-    final suspicious = allLegs.where((l) => l.speed > cap).toList();
-    final legs = allLegs.where((l) => l.speed <= cap).toList();
+    // Все переходы участвуют в статистике: высокий результат не отсекаем.
+    // Отдельно оставляем мягкую подсказку штабу перепроверить отметку.
+    final reviewThreshold = AppConfig.speedReviewThreshold.toDouble();
+    final suspicious = allLegs.where((l) => l.speed > reviewThreshold).toList();
+    final legs = allLegs;
     final moving = legs.fold<double>(0, (s, l) => s + l.hours);
     final kmOnLegs = legs.fold<double>(0, (s, l) => s + l.km);
     final avg = moving > 0 ? kmOnLegs / moving : 0.0;
