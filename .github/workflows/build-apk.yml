@@ -123,23 +123,24 @@ jobs:
           import pathlib, sys
           checks = {
             'pubspec.yaml': ['version:'],
-            'lib/main.dart': ['config.dart', 'AppRole.spectator', 'AnalyticsScreen', 'MyTeamScreen'],
+            'lib/main.dart': ['config.dart', 'LoginScreen', 'AnalyticsScreen', 'MyTeamScreen'],
             'lib/config.dart': ['appVersion', 'cpPins', 'supabaseUrl'],
-            'lib/models/models.dart': ['String get title', 'stopMin', 'startNumber'],
+            'lib/models/models.dart': ['String get title', 'stopMin', 'startNumber', 'String cat'],
             'lib/data/toke_data.dart': ['totalKm', 'static final List<Checkpoint> checkpoints'],
-            'lib/state/app_state.dart': ['remoteCpsCount', 'pullFromCloud', 'ackEvent', 'checkVisit', 'undoLastVisit', 'liveClockLabel', 'enum AppRole', 'TeamStats', 'bestLegOwners', 'ForegroundNotificationConfig', 'resumeRiderIfNeeded', 'moscowNow', 'stampIso', 'zoneLooksWrong',
+            'lib/state/app_state.dart': ['remoteCpsCount', 'pullFromCloud', 'ackEvent', 'checkVisit', 'undoLastVisit', 'liveClockLabel', 'enum AppRole', 'TeamStats', 'bestLegOwners', 'ForegroundNotificationConfig', 'member_index', 'lastMemberFix', 'cat', 'fix_at', 'accuracy_m', 'speed_mps', 'heading_deg', 'altitude_m', 'resumeRiderIfNeeded', 'moscowNow', 'stampIso', 'zoneLooksWrong',
                                          'addCheckpoint', 'nextCp', 'startRiderTracking',
                                          'sentCount', 'kmFor', 'addTeam'],
-            'lib/screens/map_screen.dart': ['kTileSources', 'fallbackUrl'],
+            'lib/screens/map_screen.dart': ['kTileSources', 'fallbackUrl', 'teamMemberTracks'],
             'lib/screens/settings_screen.dart': ['remoteTeamsCount', 'pushDirectories', 'liveMode'],
             'lib/screens/judge_screen.dart': ['activeCpTimers', 'clearLog', 'ПРИХОД'],
-            'lib/screens/rider_screen.dart': ['startRiderTracking'],
+            'lib/screens/rider_screen.dart': ['startRiderTracking', 'memberIndex', 'compact: true', 'SOS ПОДАН'],
             'lib/screens/table_screen.dart': ['showTeamSheet'],
             'lib/screens/bars_screen.dart': ['state.kmFor'],
             'lib/screens/cp_editor.dart': ['showCpSheet', 'deleteCheckpoint'],
-            'lib/screens/team_editor.dart': ['showTeamSheet', 'updateTeam'],
-            'lib/screens/analytics_screen.dart': ['TeamStats', 'legsOf', 'bestLegOwners'],
+            'lib/screens/team_editor.dart': ['showTeamSheet', 'updateTeam', 'Категория награждения', 'ровно двух участников'],
+            'lib/screens/analytics_screen.dart': ['TeamStats', 'legsOf', 'bestLegOwners', 'ИТОГИ ПО ЗАЧЁТАМ', 'СРАВНИТЬ ЗАЧЁТЫ'],
             'lib/screens/my_team_screen.dart': ['myTeam', 'nextCp'],
+            'lib/screens/login_screen.dart': ['loginAs', 'AppRole.spectator', 'без пароля'],
           }
           bad = []
           for f, marks in checks.items():
@@ -166,13 +167,89 @@ jobs:
               for f, why in bad: print('  ✗ ' + f + '  ->  ' + why)
               print('='*70)
               sys.exit(1)
+          # ── СВЕРКА ВЕРСИИ ФАЙЛОВ ─────────────────────────────────
+          # Эти строки есть только в актуальной версии. Если их нет, файл
+          # старый и сборка упадёт на компиляции — скажем об этом заранее.
+          feats = {
+            'lib/config.dart': ['staffPassword', 'riderPassword', 'maxRealisticSpeed', 'buildStamp'],
+            'lib/state/app_state.dart': ['Future<String?> loginAs', 'Future<void> clearSos',
+                                         'MapLayerType autoPickLayer', 'suspiciousLegs',
+                                         'bool get needsLogin', 'bool hasFreshFix',
+                                         'lastFixAt'],
+            'lib/main.dart': ['LoginScreen', 'Выход', 'buildStamp'],
+            'lib/screens/map_screen.dart': ['кнопка «помощь не нужна»', 'AppRole.staff &&',
+                                           '_clearSosFor', 'hasFreshFix', 'нет данных'],
+            'lib/screens/rider_screen.dart': ['_HoldToSosButton', 'SOS ПОДАН'],
+            'lib/screens/settings_screen.dart': ['kind == 5', 'acked=true'],
+            'lib/screens/judge_screen.dart': ['clearSos'],
+            'lib/screens/login_screen.dart': ['loginAs', 'без пароля'],
+          }
+          print('\n== сверка версии файлов ==')
+          stale = []
+          for f, marks in feats.items():
+              pth = pathlib.Path(f)
+              if not pth.exists():
+                  stale.append((f, 'файла нет'))
+                  continue
+              t = pth.read_text(encoding='utf-8', errors='ignore')
+              miss = [m for m in marks if m not in t]
+              if miss:
+                  stale.append((f, 'СТАРАЯ ВЕРСИЯ, нет: ' + ', '.join(miss)))
+              else:
+                  print('АКТУАЛЕН  ' + f)
+
+          if stale:
+              print('\n' + '=' * 70)
+              print('ОСТАНОВЛЕНО: файлы старой версии')
+              print('=' * 70)
+              for f, why in stale:
+                  print('  ✗ ' + f + '  ->  ' + why)
+              print('-' * 70)
+              print('Заменить целиком из toke-upload.zip:')
+              print('  lib/state/app_state.dart        <- kod/3_app_state.dart')
+              print('  lib/main.dart                   <- kod/8_main.dart')
+              print('  lib/screens/map_screen.dart     <- kod/7_map_screen.dart')
+              print('  lib/screens/rider_screen.dart   <- kod/17_rider_screen.dart')
+              print('  lib/screens/settings_screen.dart<- kod/16_settings_screen.dart')
+              print('  lib/screens/login_screen.dart   <- kod/15_login_screen.dart')
+              print('  lib/config.dart                 <- kod/2_config.dart')
+              print('=' * 70)
+              sys.exit(1)
+
+          # ── API-РИСКИ: то, что уже роняло сборку ───────────────────
+          risky = {
+            'FontWeight.black': 'нет в Flutter 3.22 — писать FontWeight.w900',
+            'withValues(': 'нет в Flutter 3.22 — писать withOpacity(',
+            'unawaited(': 'нет в dart:async 3.3 — убрать',
+          }
+          print('\n== проверка API под Flutter 3.22 ==')
+          api_bad = []
+          for f in sorted(pathlib.Path('lib').rglob('*.dart')):
+              t = f.read_text(encoding='utf-8', errors='ignore')
+              for k, why in risky.items():
+                  if k in t:
+                      api_bad.append((str(f), k, why))
+          if api_bad:
+              print('=' * 70)
+              print('ОСТАНОВЛЕНО: в коде API, которого нет в Flutter 3.22')
+              print('=' * 70)
+              for f, k, why in api_bad:
+                  print('  ✗ ' + f + ': ' + k + '  — ' + why)
+              print('=' * 70)
+              sys.exit(1)
+          print('API в порядке')
+
           # версия: только показываем, не блокируем сборку
           import re
           ver = '?'
           for line in pathlib.Path('pubspec.yaml').read_text().splitlines():
               if line.startswith('version:'):
                   ver = line.split(':', 1)[1].strip()
-          print('\nВерсия сборки: ' + ver)
+          stamp = '?'
+          for line in pathlib.Path('lib/config.dart').read_text().splitlines():
+              if 'buildStamp' in line and '=' in line:
+                  stamp = line.split('=', 1)[1].strip().strip("';")
+          print('\nВерсия сборки: ' + ver + '  •  отпечаток: ' + stamp)
           print('Структура верная — собираю APK.')
           PY
 
@@ -222,8 +299,53 @@ jobs:
           echo "== applicationId =="
           sed -i 's/applicationId "com.example.toke_app"/applicationId "ru.transonego.toke"/' android/app/build.gradle || true
 
-      - name: Сборка APK
-        run: flutter build apk --release
+      - name: Maven Central mirror для защиты от HTTP 429
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          mirror = "maven { url 'https://maven-central.storage-download.googleapis.com/maven2' }"
+          for p in pathlib.Path('android').rglob('*'):
+              if p.name not in ('build.gradle', 'settings.gradle') or not p.is_file():
+                  continue
+              text = p.read_text(encoding='utf-8', errors='ignore')
+              if 'mavenCentral()' in text and mirror not in text:
+                  text = text.replace('mavenCentral()', mirror + '\n            mavenCentral()')
+                  p.write_text(text)
+                  print('Зеркало Maven Central добавлено:', p)
+          PY
+
+      - name: Сборка APK (повторы при сетевых лимитах Maven)
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            echo "Сборка, попытка $attempt из 3"
+            if flutter build apk --release; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              delay=$((attempt * 30))
+              echo "Сборка не прошла; повтор через ${delay} секунд (возможен временный HTTP 429)."
+              sleep "$delay"
+            fi
+          done
+          exit 1
+
+      - name: Что внутри сборки
+        run: |
+          VER=$(grep '^version:' pubspec.yaml | sed 's/version: //;s/+/_/')
+          STAMP=$(grep 'buildStamp' lib/config.dart | sed "s/.*= *'//;s/'.*//")
+          ROLES=$(grep -c 'AppRole' lib/main.dart || true)
+          {
+            echo "СБОРКА TOKE"
+            echo "версия:     $VER"
+            echo "отпечаток:  $STAMP"
+            echo "ролей в main: $ROLES (должно быть больше 10)"
+            echo ""
+            echo "Проверка на телефоне: в шапке должно быть"
+            echo "  v1.9.6+21   и   ЖЁЛТАЯ ПЛАШКА «$STAMP»"
+            echo "Если плашки нет — установлен старый main.dart."
+          } > "build/app/outputs/flutter-apk/ЧТО-ВНУТРИ.txt"
+          cat "build/app/outputs/flutter-apk/ЧТО-ВНУТРИ.txt"
 
       - name: Переименовать с версией
         run: |
@@ -234,4 +356,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: toke-release-apk
-          path: build/app/outputs/flutter-apk/*.apk
+          path: |
+            build/app/outputs/flutter-apk/*.apk
+            build/app/outputs/flutter-apk/*.txt
