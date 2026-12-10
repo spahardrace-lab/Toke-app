@@ -1,5 +1,8 @@
 import 'package:latlong2/latlong.dart';
 
+/// Выбранная картографическая подложка карты.
+enum MapLayerType { topo, osm, satellite }
+
 /// Контрольный пункт (редактируемый: имя, км, координаты, обслуживание)
 class Checkpoint {
   int id;
@@ -81,4 +84,23 @@ class Team {
 
   String get title =>
       startNumber > 0 ? "$name ($startNumber)" : name;
+
+  /// В карточке команды два имени через запятую: «Фамилия Имя, Фамилия Имя».
+  List<String> get memberNames => members
+      .split(RegExp(r'[,;|\n]+'))
+      .map((name) => name.trim())
+      .where((name) => name.isNotEmpty)
+      .toList();
+
+  /// Короткая нейтральная подпись для индивидуальной GPS-метки.
+  String memberSurname(int index) {
+    final names = memberNames;
+    if (index < 0 || index >= names.length) return "Участник ${index + 1}";
+    final fullName = names[index];
+    if (fullName.toLowerCase().startsWith('участник ') ||
+        fullName.toLowerCase().startsWith('участница ')) {
+      return "Участник ${index + 1}";
+    }
+    return fullName.split(RegExp(r'\s+')).first;
+  }
 }
