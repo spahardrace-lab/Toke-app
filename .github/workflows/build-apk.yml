@@ -1,3 +1,7 @@
+
+build-apk_429_retry_guard.yml
+
+100 %
 name: Build TOKE APK
 
 on:
@@ -314,22 +318,35 @@ jobs:
                   print('Зеркало Maven Central добавлено:', p)
           PY
 
-      - name: Сборка APK (повторы при сетевых лимитах Maven)
+      - name: Сборка APK (повтор только при HTTP 429)
         shell: bash
         run: |
+          set -o pipefail
           for attempt in 1 2 3; do
             echo "Сборка, попытка $attempt из 3"
-            if flutter build apk --release; then
+            log_file=$(mktemp)
+            set +e
+            flutter build apk --release 2>&1 | tee "$log_file"
+            code=${PIPESTATUS[0]}
+            set -e
+            if [ "$code" -eq 0 ]; then
+              rm -f "$log_file"
               exit 0
             fi
+            if ! grep -Eqi '429|Too Many Requests' "$log_file"; then
+              echo "Ошибка не похожа на ограничение Maven; повтор не выполняю."
+              rm -f "$log_file"
+              exit "$code"
+            fi
+            rm -f "$log_file"
             if [ "$attempt" -lt 3 ]; then
               delay=$((attempt * 30))
-              echo "Сборка не прошла; повтор через ${delay} секунд (возможен временный HTTP 429)."
+              echo "Maven вернул HTTP 429; повтор через ${delay} секунд."
               sleep "$delay"
+            else
+              exit "$code"
             fi
           done
-          exit 1
-
       - name: Что внутри сборки
         run: |
           VER=$(grep '^version:' pubspec.yaml | sed 's/version: //;s/+/_/')
@@ -359,3 +376,4 @@ jobs:
           path: |
             build/app/outputs/flutter-apk/*.apk
             build/app/outputs/flutter-apk/*.txt
+build-apk_429_retry_guard.yml. На экране.
