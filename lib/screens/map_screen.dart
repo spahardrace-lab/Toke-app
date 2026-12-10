@@ -470,4 +470,3 @@ class MapScreen extends StatelessWidget {
     );
   }
 }
-
