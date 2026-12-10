@@ -58,17 +58,25 @@ jobs:
               return cands[0]
 
           targets = {
-              'lib/main.dart':            ('main.dart', 'SettingsScreen'),
+              'lib/main.dart':            ('main.dart', 'Future<void> _logout()'),
               'lib/config.dart':          ('config.dart', 'appVersion'),
               'lib/models/models.dart':   ('models.dart', 'String get title'),
               'lib/data/toke_data.dart':  ('toke_data.dart', 'totalKm'),
-              'lib/state/app_state.dart': ('app_state.dart', 'remoteCpsCount'),
+              'lib/state/app_state.dart': ('app_state.dart', 'fix_at'),
           }
           screens = ['map_screen.dart', 'table_screen.dart', 'bars_screen.dart',
                      'judge_screen.dart', 'rider_screen.dart', 'settings_screen.dart',
-                     'cp_editor.dart', 'team_editor.dart']
+                     'cp_editor.dart', 'team_editor.dart', 'analytics_screen.dart',
+                     'my_team_screen.dart', 'login_screen.dart']
+          screen_markers = {
+              'map_screen.dart': '_clearSosFor',
+              'rider_screen.dart': 'memberIndex',
+              'team_editor.dart': 'Категория награждения',
+              'analytics_screen.dart': 'ИТОГИ ПО ЗАЧЁТАМ',
+              'login_screen.dart': 'loginAs',
+          }
           for f in screens:
-              targets['lib/screens/' + f] = (f, None)
+              targets['lib/screens/' + f] = (f, screen_markers.get(f))
 
           missing = []
           for dest, (name, marker) in targets.items():
@@ -172,11 +180,11 @@ jobs:
           # старый и сборка упадёт на компиляции — скажем об этом заранее.
           feats = {
             'lib/config.dart': ['staffPassword', 'riderPassword', 'maxRealisticSpeed', 'buildStamp'],
-            'lib/state/app_state.dart': ['Future<String?> loginAs', 'Future<void> clearSos',
+            'lib/state/app_state.dart': ['Future<String?> loginAs', 'Future<void> logout()', 'Future<void> clearSos',
                                          'MapLayerType autoPickLayer', 'suspiciousLegs',
                                          'bool get needsLogin', 'bool hasFreshFix',
                                          'lastFixAt'],
-            'lib/main.dart': ['LoginScreen', 'Выход', 'buildStamp'],
+            'lib/main.dart': ['LoginScreen', 'Выход', 'buildStamp', 'Future<void> _logout()'],
             'lib/screens/map_screen.dart': ['кнопка «помощь не нужна»', 'AppRole.staff &&',
                                            '_clearSosFor', 'hasFreshFix', 'нет данных'],
             'lib/screens/rider_screen.dart': ['_HoldToSosButton', 'SOS ПОДАН'],
