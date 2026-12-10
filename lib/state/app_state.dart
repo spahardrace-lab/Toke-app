@@ -419,15 +419,17 @@ class AppState extends ChangeNotifier {
 
   /// Выход: сбрасывает роль и доступ, возвращает на экран входа.
   Future<void> logout() async {
-    // БАГ: раньше флаг _loggedIn не сбрасывался, и экран входа не появлялся —
-    // «Выход» выглядел как «ничего не происходит».
+    // Сначала переключаем UI, не ждём доступности хранилища телефона.
     _loggedIn = false;
     judgeUnlocked = false;
     judgeCpId = null;
     role = AppRole.spectator;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove('toke_role_v1');
     notifyListeners();
+    // Выход должен сработать даже если чтение/запись настроек временно упала.
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('toke_role_v1');
+    } catch (_) {}
   }
 
   /// Была ли уже выполнена авторизация (иначе показываем экран входа).
