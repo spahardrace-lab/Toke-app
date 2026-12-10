@@ -191,7 +191,7 @@ class _TokeAppState extends State<TokeApp> {
                   style: TextButton.styleFrom(
                       foregroundColor: Colors.white,
                       padding: const EdgeInsets.symmetric(horizontal: 10)),
-                  onPressed: () => _logout(context),
+                  onPressed: _logout,
                   icon: const Icon(Icons.switch_account, size: 18),
                   label: Text("Выход",
                       style: TextStyle(
@@ -214,25 +214,10 @@ class _TokeAppState extends State<TokeApp> {
     );
   }
 
-  Future<void> _logout(BuildContext context) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text("Выйти из приложения?"),
-        content: const Text(
-            "Понадобится снова выбрать роль и ввести пароль. "
-            "Локальные данные и очередь отправки сохранятся."),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text("Отмена")),
-          ElevatedButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text("Выйти")),
-        ],
-      ),
-    );
-    if (ok == true) await state.logout();
+  /// Выход срабатывает одним нажатием; очередь и локальные данные не удаляются.
+  Future<void> _logout() async {
+    setState(() => tab = 0);
+    await state.logout();
   }
 
   Future<void> _pickRole(BuildContext context) async {
@@ -281,3 +266,4 @@ class _TokeAppState extends State<TokeApp> {
     );
   }
 }
+
