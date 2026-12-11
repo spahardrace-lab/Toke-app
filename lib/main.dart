@@ -33,7 +33,7 @@ class _TokeAppState extends State<TokeApp> {
 
   /// Набор экранов и подписей зависит от роли устройства.
   /// Гонщик видит только своё, судья — свой КП, штаб — всё, зритель — общую картину.
-  List<Widget> _pages(AppRole r, int activeTab) => switch (r) {
+  List<Widget> _pages(AppRole r) => switch (r) {
         AppRole.rider => [
             MyTeamScreen(state: state),
             MapScreen(state: state),
@@ -44,14 +44,14 @@ class _TokeAppState extends State<TokeApp> {
         AppRole.judge => [
             MapScreen(state: state),
             TableScreen(state: state),
-            JudgeScreen(state: state, isActive: activeTab == 2),
+            JudgeScreen(state: state),
           ],
         AppRole.staff => [
             MapScreen(state: state),
             TableScreen(state: state),
             BarsScreen(state: state),
             AnalyticsScreen(state: state),
-            JudgeScreen(state: state, isActive: activeTab == 4),
+            JudgeScreen(state: state),
             SettingsScreen(state: state),
           ],
         AppRole.spectator => [
@@ -127,7 +127,7 @@ class _TokeAppState extends State<TokeApp> {
             _ => 0,
           };
           final selectedTab = tab ?? startTab;
-          final pages = _pages(state.role, selectedTab);
+          final pages = _pages(state.role);
           final idx = selectedTab.clamp(0, pages.length - 1);
           final wideLayout = MediaQuery.sizeOf(context).width >= 1000;
           final destinations = _destinations(state.role);
