@@ -14,11 +14,11 @@ class AppConfig {
 
   /// Версия сборки — показывается в шапке приложения.
   /// Меняйте вместе с version в pubspec.yaml!
-  static const String appVersion = '1.9.6+21';
+  static const String appVersion = '1.9.6+27';
 
   /// Отпечаток сборки: меняется вместе с main.dart.
   /// Если в шапке «роли» нет — значит установлен старый main.dart.
-  static const String buildStamp = 'ТЕЛЕМЕТРИЯ';
+  static const String buildStamp = 'ШТАБ • БРАУЗЕР';
   static const String buildTag = 'Связь • 26 КП • команды из базы';
 
   /// Мастер-PIN главного судьи (доступ ко всем КП)
@@ -29,9 +29,9 @@ class AppConfig {
   static const String staffPassword = '2025';
   static const String riderPassword = '2026';
 
-  /// Физический потолок для кайт-эндуро, км/ч.
-  /// Всё, что выше, считается ошибкой отметки (неверный КП или время).
-  static const int maxRealisticSpeed = 55;
+  /// Контрольный порог для просьбы перепроверить отметку; не ограничивает
+  /// статистику и не исключает переходы из расчёта скорости.
+  static const int speedReviewThreshold = 55;
 
   /// PIN-коды для судей конкретных обслуживаемых КП (ТОКЕ-2026):
   /// PIN -> ID контрольного пункта
