@@ -7,7 +7,7 @@
 
 -- 1) Единая таблица событий ───────────────────────────────
 --    kind: 0 = приход, 1 = уход, 2 = ночёвка, 3 = SOS,
---          4 = ручная отметка, 5 = GPS-точка трекера
+--          4 = SOS снят, 5 = GPS-точка трекера, 6 = комментарий гонщика
 create table if not exists events (
   id          bigint generated always as identity primary key,
   team_id     text        not null,

@@ -10,7 +10,6 @@ import 'screens/judge_screen.dart';
 import 'screens/rider_screen.dart';
 import 'screens/settings_screen.dart';
 import 'screens/analytics_screen.dart';
-import 'screens/my_team_screen.dart';
 import 'screens/login_screen.dart';
 
 void main() => runApp(const TokeApp());
@@ -32,26 +31,25 @@ class _TokeAppState extends State<TokeApp> {
   }
 
   /// Набор экранов и подписей зависит от роли устройства.
-  /// Гонщик видит только своё, судья — свой КП, штаб — всё, зритель — общую картину.
-  List<Widget> _pages(AppRole r, int activeTab) => switch (r) {
+  /// Гонщик видит GPS, карту и общую таблицу; MyTeamScreen заменён домашним экраном трекера.
+  /// Судья — свой КП, штаб — всё, зритель — общую картину.
+  List<Widget> _pages(AppRole r) => switch (r) {
         AppRole.rider => [
-            MyTeamScreen(state: state),
+            RiderScreen(state: state),
             MapScreen(state: state),
             TableScreen(state: state),
-            RiderScreen(state: state),
-            SettingsScreen(state: state),
           ],
         AppRole.judge => [
             MapScreen(state: state),
             TableScreen(state: state),
-            JudgeScreen(state: state, isActive: activeTab == 2),
+            JudgeScreen(state: state),
           ],
         AppRole.staff => [
             MapScreen(state: state),
             TableScreen(state: state),
             BarsScreen(state: state),
             AnalyticsScreen(state: state),
-            JudgeScreen(state: state, isActive: activeTab == 4),
+            JudgeScreen(state: state),
             SettingsScreen(state: state),
           ],
         AppRole.spectator => [
@@ -64,11 +62,9 @@ class _TokeAppState extends State<TokeApp> {
 
   List<NavigationDestination> _destinations(AppRole r) => switch (r) {
         AppRole.rider => const [
-            NavigationDestination(icon: Icon(Icons.my_location), label: "Моя команда"),
+            NavigationDestination(icon: Icon(Icons.sensors), label: "Трекер"),
             NavigationDestination(icon: Icon(Icons.map_outlined), label: "Карта"),
             NavigationDestination(icon: Icon(Icons.table_chart_outlined), label: "Таблица"),
-            NavigationDestination(icon: Icon(Icons.sensors), label: "Трекер"),
-            NavigationDestination(icon: Icon(Icons.settings_outlined), label: "Настройки"),
           ],
         AppRole.judge => const [
             NavigationDestination(icon: Icon(Icons.map_outlined), label: "Карта"),
@@ -127,7 +123,7 @@ class _TokeAppState extends State<TokeApp> {
             _ => 0,
           };
           final selectedTab = tab ?? startTab;
-          final pages = _pages(state.role, selectedTab);
+          final pages = _pages(state.role);
           final idx = selectedTab.clamp(0, pages.length - 1);
           final wideLayout = MediaQuery.sizeOf(context).width >= 1000;
           final destinations = _destinations(state.role);

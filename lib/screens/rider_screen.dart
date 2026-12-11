@@ -31,8 +31,22 @@ class _RiderScreenState extends State<RiderScreen> {
         (savedMember == 0 ? prefs.getString('toke_rider_imei') : null);
     final savedTeam = prefs.getString('toke_rider_team');
     if (savedImei != null) imeiCtrl.text = savedImei;
-    if (savedTeam != null && widget.state.teams.any((t) => t.id == savedTeam)) {
-      setState(() { teamId = savedTeam; memberIndex = savedMember == 1 ? 1 : 0; });
+    final selectedMember = savedMember == 1 ? 1 : 0;
+    final preferredTeam = savedTeam ?? widget.state.myTeamId;
+    final selectedTeam = preferredTeam != null &&
+            widget.state.teams.any((t) => t.id == preferredTeam)
+        ? preferredTeam
+        : teamId;
+    if (mounted) {
+      setState(() {
+        teamId = selectedTeam;
+        memberIndex = selectedMember;
+      });
+    }
+    if (selectedTeam != null) {
+      await widget.state.setMyTeam(selectedTeam);
+      await widget.state.loadRiderOdometer(
+          teamId: selectedTeam, memberIndex: selectedMember);
     }
   }
 
@@ -42,6 +56,51 @@ class _RiderScreenState extends State<RiderScreen> {
     await prefs.setString('toke_rider_imei_$memberIndex', imeiCtrl.text.trim());
     await prefs.setInt('toke_rider_member', memberIndex);
     if (teamId != null) await prefs.setString('toke_rider_team', teamId!);
+  }
+
+  Future<void> _addComment(BuildContext context, AppState state) async {
+    final id = teamId;
+    if (id == null) return;
+    final controller = TextEditingController();
+    final text = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text("Сообщение штабу"),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          maxLines: 4,
+          maxLength: 300,
+          decoration: const InputDecoration(
+            hintText: "Напишите комментарий",
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text("Отмена"),
+          ),
+          ElevatedButton.icon(
+            onPressed: () => Navigator.pop(dialogContext, controller.text),
+            icon: const Icon(Icons.send),
+            label: const Text("Отправить"),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (text == null || text.trim().isEmpty || !mounted) return;
+    await state.sendRiderComment(
+      teamId: id,
+      memberIndex: memberIndex,
+      comment: text,
+    );
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text("Комментарий отправлен штабу (без сети сохранён в очереди)."),
+      ));
+    }
   }
 
   @override
@@ -80,54 +139,76 @@ class _RiderScreenState extends State<RiderScreen> {
               ],
             ),
             const SizedBox(height: 12),
-            DropdownButtonFormField<String>(
-              value: teamId,
-              decoration: const InputDecoration(
-                  labelText: "Ваша команда", border: OutlineInputBorder()),
-              items: state.teams
-                  .map((t) => DropdownMenuItem(value: t.id, child: Text(t.title)))
-                  .toList(),
-              onChanged: tracking
-                  ? null
-                  : (v) {
+            Card(
+              child: ExpansionTile(
+                initiallyExpanded: false,
+                leading: const Icon(Icons.phone_android),
+                title: const Text("Настройка этого телефона"),
+                subtitle: Text(team.isEmpty
+                    ? "Выберите команду и участника"
+                    : "${team.first.title} • участник ${memberIndex + 1}"),
+                childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+                children: [
+                  DropdownButtonFormField<String>(
+                    value: teamId,
+                    decoration: const InputDecoration(
+                        labelText: "Ваша команда", border: OutlineInputBorder()),
+                    items: state.teams
+                        .map((t) => DropdownMenuItem(value: t.id, child: Text(t.title)))
+                        .toList(),
+                    onChanged: tracking ? null : (v) async {
+                      if (v == null) return;
                       setState(() => teamId = v);
-                      _saveSettings();
+                      await state.setMyTeam(v);
+                      await _saveSettings();
+                      await state.loadRiderOdometer(teamId: v, memberIndex: memberIndex);
                     },
-            ),
-            const SizedBox(height: 10),
-            DropdownButtonFormField<int>(
-              value: memberIndex,
-              decoration: const InputDecoration(
-                  labelText: "Кто держит этот телефон",
-                  border: OutlineInputBorder()),
-              items: const [
-                DropdownMenuItem(value: 0, child: Text("Участник 1")),
-                DropdownMenuItem(value: 1, child: Text("Участник 2")),
-              ],
-              onChanged: tracking ? null : (v) async {
-                if (v == null) return;
-                final prefs = await SharedPreferences.getInstance();
-                await prefs.setString('toke_rider_imei_$memberIndex', imeiCtrl.text.trim());
-                setState(() { memberIndex = v; imeiCtrl.text = prefs.getString('toke_rider_imei_$v') ?? ''; });
-                await _saveSettings();
-              },
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: imeiCtrl,
-              enabled: !tracking,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                labelText: "IMEI или ID устройства",
-                hintText: "Например: 861234567890123",
-                border: OutlineInputBorder(),
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<int>(
+                    value: memberIndex,
+                    decoration: const InputDecoration(
+                        labelText: "Участник на этом телефоне",
+                        border: OutlineInputBorder()),
+                    items: const [
+                      DropdownMenuItem(value: 0, child: Text("Участник 1")),
+                      DropdownMenuItem(value: 1, child: Text("Участник 2")),
+                    ],
+                    onChanged: tracking ? null : (v) async {
+                      if (v == null) return;
+                      final prefs = await SharedPreferences.getInstance();
+                      await prefs.setString('toke_rider_imei_$memberIndex', imeiCtrl.text.trim());
+                      setState(() {
+                        memberIndex = v;
+                        imeiCtrl.text = prefs.getString('toke_rider_imei_$v') ?? '';
+                      });
+                      await _saveSettings();
+                      if (teamId != null) {
+                        await state.loadRiderOdometer(teamId: teamId!, memberIndex: v);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: imeiCtrl,
+                    enabled: !tracking,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: "IMEI или ID устройства",
+                      hintText: "Например: 861234567890123",
+                      border: OutlineInputBorder(),
+                    ),
+                    onChanged: (_) => _saveSettings(),
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.only(top: 7),
+                    child: Text(
+                      "Для второго участника выберите его номер и укажите ID его телефона. GPS-точки участников учитываются отдельно.",
+                      style: TextStyle(fontSize: 12, color: Colors.black54),
+                    ),
+                  ),
+                ],
               ),
-              onChanged: (_) => _saveSettings(),
-            ),
-            const Padding(
-              padding: EdgeInsets.only(top: 7),
-              child: Text("В команде двое — каждый выбирает себя, указывает свой IMEI и включает трекер на своём телефоне. Карта объединит их в одну командную метку, а линии треков останутся раздельными.",
-                  style: TextStyle(fontSize: 12, color: Colors.black54)),
             ),
             const SizedBox(height: 14),
             ElevatedButton.icon(
@@ -152,7 +233,23 @@ class _RiderScreenState extends State<RiderScreen> {
               label: Text(
                   tracking ? "Остановить трекер" : "Запустить GPS-трекер"),
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
+            Card(
+              child: ListTile(
+                leading: const CircleAvatar(
+                  backgroundColor: Color(0xFFE5F2FA),
+                  child: Icon(Icons.route, color: Color(0xFF0E4A7A)),
+                ),
+                title: const Text("Пройдено по GPS",
+                    style: TextStyle(fontWeight: FontWeight.w600)),
+                subtitle: const Text("Накоплено с первого запуска трекера; сохраняется после остановки и перезапуска"),
+                trailing: Text(
+                  "${state.riderDistanceKm.toStringAsFixed(2)} км",
+                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
@@ -220,19 +317,6 @@ class _RiderScreenState extends State<RiderScreen> {
               ),
             ),
             const SizedBox(height: 14),
-            OutlinedButton.icon(
-              onPressed: () async {
-                if (teamId == null) return;
-                await state.addNight(teamId!);
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text("Ночёвка отмечена")));
-                }
-              },
-              icon: const Icon(Icons.bedtime),
-              label: const Text("Встали на ночёвку"),
-            ),
-            const SizedBox(height: 16),
 
             // ─── SOS: подача и снятие ───
             // Кнопка серая и невзрачная, пока беды нет: нажать случайно
@@ -314,10 +398,16 @@ class _RiderScreenState extends State<RiderScreen> {
               );
             }),
             const SizedBox(height: 10),
+            OutlinedButton.icon(
+              onPressed: teamId == null ? null : () => _addComment(context, state),
+              icon: const Icon(Icons.comment_outlined),
+              label: const Text("Добавить комментарий штабу"),
+            ),
+            const SizedBox(height: 8),
             const Text(
-              "Трекер пишет точку раз в 30 секунд и работает, пока приложение "
-              "открыто. Точки уходят в базу сразу; без сети — копятся в очереди "
-              "и уйдут автоматически при появлении связи.",
+              "После нажатия «Запустить» GPS работает и с погашенным экраном. "
+              "При перезапуске трекер возобновится автоматически. Точки и сообщения "
+              "без сети сохраняются в очереди и отправятся при появлении связи.",
               style: TextStyle(fontSize: 12, color: Colors.black54),
             ),
           ],

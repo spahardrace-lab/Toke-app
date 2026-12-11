@@ -1,7 +1,7 @@
 name: toke_app
 description: TOKE — Trans-Onego Kite Enduro (карта, судья КП, таблица, гистограмма, офлайн + Supabase)
 publish_to: "none"
-version: 1.9.6+27
+version: 1.9.7+28
 
 environment:
   sdk: ">=3.3.0 <4.0.0"
@@ -17,6 +17,7 @@ dependencies:
   http: ^1.2.1
   geolocator: ^11.0.0
   geolocator_android: ^4.5.0
+  share_plus: ^7.2.2
 
 dev_dependencies:
   flutter_test:
@@ -29,3 +30,92 @@ flutter:
     - assets/common/
     - assets/offline_map/
     - assets/offline_topography/
+    - assets/offline_map/10/609/
+    - assets/offline_map/10/610/
+    - assets/offline_map/10/611/
+    - assets/offline_map/10/612/
+    - assets/offline_map/10/613/
+    - assets/offline_map/10/614/
+    - assets/offline_map/11/1218/
+    - assets/offline_map/11/1221/
+    - assets/offline_map/11/1222/
+    - assets/offline_map/11/1223/
+    - assets/offline_map/11/1224/
+    - assets/offline_map/11/1225/
+    - assets/offline_map/11/1226/
+    - assets/offline_map/11/1227/
+    - assets/offline_map/11/1228/
+    - assets/offline_map/12/2442/
+    - assets/offline_map/12/2443/
+    - assets/offline_map/12/2444/
+    - assets/offline_map/12/2445/
+    - assets/offline_map/12/2446/
+    - assets/offline_map/12/2447/
+    - assets/offline_map/12/2449/
+    - assets/offline_map/12/2450/
+    - assets/offline_map/12/2451/
+    - assets/offline_map/12/2452/
+    - assets/offline_map/12/2453/
+    - assets/offline_map/12/2454/
+    - assets/offline_map/12/2455/
+    - assets/offline_map/12/2456/
+    - assets/offline_map/12/2457/
+    - assets/offline_map/13/4885/
+    - assets/offline_map/13/4886/
+    - assets/offline_map/13/4887/
+    - assets/offline_map/13/4892/
+    - assets/offline_map/13/4895/
+    - assets/offline_map/13/4899/
+    - assets/offline_map/13/4900/
+    - assets/offline_map/13/4902/
+    - assets/offline_map/13/4903/
+    - assets/offline_map/13/4904/
+    - assets/offline_map/13/4905/
+    - assets/offline_map/13/4906/
+    - assets/offline_map/13/4907/
+    - assets/offline_map/13/4908/
+    - assets/offline_map/13/4909/
+    - assets/offline_map/13/4910/
+    - assets/offline_map/13/4911/
+    - assets/offline_map/13/4912/
+    - assets/offline_map/13/4913/
+    - assets/offline_map/13/4914/
+    - assets/offline_map/13/4915/
+    - assets/offline_map/7/76/
+    - assets/offline_map/8/152/
+    - assets/offline_map/8/153/
+    - assets/offline_map/9/304/
+    - assets/offline_map/9/305/
+    - assets/offline_map/9/306/
+    - assets/offline_map/9/307/
+    - assets/offline_topography/10/609/
+    - assets/offline_topography/10/610/
+    - assets/offline_topography/10/611/
+    - assets/offline_topography/10/612/
+    - assets/offline_topography/10/613/
+    - assets/offline_topography/10/614/
+    - assets/offline_topography/11/1218/
+    - assets/offline_topography/11/1219/
+    - assets/offline_topography/11/1220/
+    - assets/offline_topography/11/1221/
+    - assets/offline_topography/11/1222/
+    - assets/offline_topography/11/1223/
+    - assets/offline_topography/11/1224/
+    - assets/offline_topography/11/1225/
+    - assets/offline_topography/11/1226/
+    - assets/offline_topography/11/1227/
+    - assets/offline_topography/11/1228/
+    - assets/offline_topography/12/2443/
+    - assets/offline_topography/12/2444/
+    - assets/offline_topography/12/2451/
+    - assets/offline_topography/12/2452/
+    - assets/offline_topography/12/2453/
+    - assets/offline_topography/12/2454/
+    - assets/offline_topography/7/76/
+    - assets/offline_topography/8/152/
+    - assets/offline_topography/8/153/
+    - assets/offline_topography/9/304/
+    - assets/offline_topography/9/305/
+    - assets/offline_topography/9/306/
+    - assets/offline_topography/9/307/
+

@@ -14,7 +14,7 @@ class AppConfig {
 
   /// Версия сборки — показывается в шапке приложения.
   /// Меняйте вместе с version в pubspec.yaml!
-  static const String appVersion = '1.9.6+27';
+  static const String appVersion = '1.9.7+28';
 
   /// Отпечаток сборки: меняется вместе с main.dart.
   /// Если в шапке «роли» нет — значит установлен старый main.dart.

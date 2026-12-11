@@ -13,9 +13,24 @@ import '../config.dart';
 import '../data/toke_data.dart';
 import '../models/models.dart';
 
+/// Результат дневной выгрузки GPS-трека.
+class DailyTrackExport {
+  final String gpx;
+  final double kilometers;
+  final int pointCount;
+  final Map<int, double> memberKilometers;
+
+  const DailyTrackExport({
+    required this.gpx,
+    required this.kilometers,
+    required this.pointCount,
+    required this.memberKilometers,
+  });
+}
+
 /// Тип записи так, как она лежит в Supabase (таблица `events`).
 ///   0 — приход на КП, 1 — уход с КП, 2 — ночёвка, 3 — 🆘 SOS,
-///   4 — SOS СНЯТ, 5 — точка трека (телеметрия, «Принять» не требуется)
+///   4 — SOS СНЯТ, 5 — GPS-точка, 6 — комментарий гонщика штабу
 class JudgeEvent {
   final int? id;
   final String teamId;
@@ -54,7 +69,7 @@ class JudgeEvent {
         createdAt: (r['created_at'] ?? '').toString(),
       );
 
-  /// kind 5 — обычная точка трека: их сотни, «Принять» для них не нужен.
+  /// kind 5 — GPS-точка, kind 6 — комментарий гонщика.
   String get tag => kind == 0
       ? 'приход'
       : kind == 1
@@ -65,7 +80,9 @@ class JudgeEvent {
                   ? '🆘 SOS'
                   : kind == 4
                       ? 'SOS снят'
-                      : 'точка трека';
+                      : kind == 6
+                          ? 'комментарий'
+                          : 'точка трека';
 }
 
 /// Роль устройства: у каждой роли свой набор экранов и данных.
@@ -79,7 +96,7 @@ extension AppRoleInfo on AppRole {
         AppRole.spectator => 'Зритель',
       };
   String get hint => switch (this) {
-        AppRole.rider => 'свой трек, КП, SOS',
+        AppRole.rider => 'GPS, километраж и связь со штабом',
         AppRole.judge => 'отметки на своём КП',
         AppRole.staff => 'всё: скорости, переходы, тревоги',
         AppRole.spectator => 'общая картина без служебного',
@@ -154,6 +171,8 @@ class AppState extends ChangeNotifier {
   Map<String, List<LatLng>> liveTracks = {};
   /// Раздельные линии обоих участников: ключ команды → номер участника → точки.
   final Map<String, Map<int, List<LatLng>>> liveMemberTracks = {};
+  /// Команды, у которых пользователь очистил только нарисованную линию.
+  final Set<String> clearedTrackDisplay = {};
   final Map<String, Map<int, LatLng>> lastMemberFix = {};
   /// Время последнего фикса каждого отдельного участника.
   final Map<String, Map<int, DateTime>> lastMemberFixAt = {};
@@ -196,6 +215,22 @@ class AppState extends ChangeNotifier {
   String riderTeamId = "";
   String riderImei = "";
   int riderMemberIndex = 0;
+  /// Фактический GPS-километраж с первого включения трекера для участника.
+  double riderDistanceKm = 0;
+  String? _odometerTeamId;
+  int _odometerMemberIndex = 0;
+
+  String _odometerPref(String teamId, int member, String field) =>
+      'toke_rider_odo_${Uri.encodeComponent(teamId)}_${member}_$field';
+
+  /// Подгрузить сохранённый GPS-одометр для выбранного телефона/участника.
+  Future<void> loadRiderOdometer({required String teamId, required int memberIndex}) async {
+    final prefs = await SharedPreferences.getInstance();
+    _odometerTeamId = teamId;
+    _odometerMemberIndex = memberIndex;
+    riderDistanceKm = prefs.getDouble(_odometerPref(teamId, memberIndex, 'km')) ?? 0;
+    notifyListeners();
+  }
 
   AppState() {
     _loadLocal();
@@ -772,6 +807,33 @@ class AppState extends ChangeNotifier {
     double? altitudeM,
   }) async {
     final pointAt = fixAt ?? DateTime.now();
+    final prefs = await SharedPreferences.getInstance();
+    final odoKmKey = _odometerPref(teamId, memberIndex, 'km');
+    final odoLatKey = _odometerPref(teamId, memberIndex, 'lat');
+    final odoLngKey = _odometerPref(teamId, memberIndex, 'lng');
+    final odoAtKey = _odometerPref(teamId, memberIndex, 'at');
+    var distanceKm = prefs.getDouble(odoKmKey) ?? 0;
+    final previousLat = prefs.getDouble(odoLatKey);
+    final previousLng = prefs.getDouble(odoLngKey);
+    final previousAt = DateTime.tryParse(prefs.getString(odoAtKey) ?? '');
+    if (previousLat != null && previousLng != null && previousAt != null) {
+      final gap = pointAt.difference(previousAt);
+      // Не соединяем прямой линией длинные паузы между отдельными этапами.
+      if (!gap.isNegative && gap <= const Duration(minutes: 3)) {
+        distanceKm += const Distance().as(
+          LengthUnit.Kilometer,
+          LatLng(previousLat, previousLng),
+          LatLng(lat, lng),
+        );
+      }
+    }
+    await prefs.setDouble(odoKmKey, distanceKm);
+    await prefs.setDouble(odoLatKey, lat);
+    await prefs.setDouble(odoLngKey, lng);
+    await prefs.setString(odoAtKey, pointAt.toIso8601String());
+    if (_odometerTeamId == teamId && _odometerMemberIndex == memberIndex) {
+      riderDistanceKm = distanceKm;
+    }
     pendingQueue.add({
       'team_id': teamId,
       'cp_id': 0,
@@ -792,12 +854,46 @@ class AppState extends ChangeNotifier {
     });
     // Локально сразу показываем трек, чтобы не ждать облака
     final point = LatLng(lat, lng);
+    clearedTrackDisplay.remove(teamId);
     liveTracks.putIfAbsent(teamId, () => []).add(point);
     liveMemberTracks.putIfAbsent(teamId, () => {})
         .putIfAbsent(memberIndex, () => []).add(point);
     lastMemberFix.putIfAbsent(teamId, () => {})[memberIndex] = point;
     lastMemberFixAt.putIfAbsent(teamId, () => {})[memberIndex] = pointAt;
     lastFixAt[teamId] = pointAt;
+    await _saveQueue();
+    notifyListeners();
+    if (AppConfig.isOnlineEnabled) await syncPending();
+  }
+
+  Future<void> sendRiderComment({
+    required String teamId,
+    required int memberIndex,
+    required String comment,
+  }) async {
+    final text = comment.trim();
+    if (text.isEmpty) return;
+    final team = teams.where((t) => t.id == teamId).toList();
+    if (team.isEmpty) return;
+    final point = lastMemberFix[teamId]?[memberIndex];
+    final lat = point?.latitude ??
+        (riderTeamId == teamId && riderMemberIndex == memberIndex ? riderLastLat : null);
+    final lng = point?.longitude ??
+        (riderTeamId == teamId && riderMemberIndex == memberIndex ? riderLastLng : null);
+    pendingQueue.add({
+      'team_id': teamId,
+      'cp_id': 0,
+      'kind': 6, // комментарий гонщика штабу
+      'time_label': liveClockLabel,
+      'comment': text,
+      'lat': lat,
+      'lng': lng,
+      'imei': riderTeamId == teamId ? riderImei : null,
+      'member_index': memberIndex,
+      'created_at': stampIso,
+    });
+    logEntries.insert(0, "$liveClockLabel — ${team.first.title}: комментарий — $text");
+    _trimLog();
     await _saveQueue();
     notifyListeners();
     if (AppConfig.isOnlineEnabled) await syncPending();
@@ -1099,6 +1195,126 @@ class AppState extends ChangeNotifier {
             body: jsonEncode(body),
           ));
 
+  /// Скрывает накопленную линию только в оперативной памяти. Данные events
+  /// в Supabase не изменяются; новые GPS-точки снова появятся на карте.
+  void clearDisplayedTrack(String teamId) {
+    liveTracks[teamId]?.clear();
+    liveMemberTracks[teamId]?.clear();
+    clearedTrackDisplay.add(teamId);
+    notifyListeners();
+  }
+
+  String _xmlEscape(String value) => value
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;')
+      .replaceAll("'", '&apos;');
+
+  /// Запрашивает только GPS-точки команды за выбранный московский день и
+  /// строит GPX с отдельным сегментом для каждого member_index.
+  Future<DailyTrackExport> exportDailyTrackGpx(Team team, DateTime day) async {
+    if (!AppConfig.isOnlineEnabled) {
+      throw StateError('Экспорт дневного трека требует подключения к Supabase.');
+    }
+    final startUtc = DateTime.utc(day.year, day.month, day.day).subtract(const Duration(hours: 3));
+    final endUtc = startUtc.add(const Duration(days: 1));
+    final start = startUtc.toIso8601String();
+    final end = endUtc.toIso8601String();
+    final rows = <dynamic>[];
+    const pageSize = 1000;
+    var offset = 0;
+    while (true) {
+      final uri = Uri.parse(_eventsUrl).replace(queryParameters: {
+        'select': 'id,team_id,lat,lng,member_index,fix_at,created_at',
+        'team_id': 'eq.${team.id}',
+        'kind': 'eq.5',
+        'fix_at': 'gte.$start',
+        'and': '(fix_at.lt.$end)',
+        'order': 'fix_at.asc,id.asc',
+        'limit': '$pageSize',
+        'offset': '$offset',
+      });
+      final response = await _get(uri.toString());
+      if (response == null) {
+        throw StateError(networkError ?? 'Нет ответа от Supabase');
+      }
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw StateError('Supabase HTTP ${response.statusCode}: ${response.body}');
+      }
+      final List page = jsonDecode(response.body) as List;
+      rows.addAll(page);
+      if (page.length < pageSize) break;
+      offset += page.length;
+    }
+    final grouped = <int, List<Map<String, dynamic>>>{};
+    for (final item in rows) {
+      final row = Map<String, dynamic>.from(item as Map);
+      final lat = (row['lat'] as num?)?.toDouble();
+      final lng = (row['lng'] as num?)?.toDouble();
+      if (lat == null || lng == null) continue;
+      final member = (row['member_index'] as num?)?.toInt() ?? 0;
+      grouped.putIfAbsent(member, () => []).add(row);
+    }
+    final distances = <int, double>{};
+    int compareRows(Map<String, dynamic> a, Map<String, dynamic> b) {
+      final at = DateTime.tryParse((a['fix_at'] ?? a['created_at'] ?? '').toString());
+      final bt = DateTime.tryParse((b['fix_at'] ?? b['created_at'] ?? '').toString());
+      if (at == null || bt == null) return 0;
+      final byTime = at.compareTo(bt);
+      if (byTime != 0) return byTime;
+      return ((a['id'] as num?)?.toInt() ?? 0)
+          .compareTo((b['id'] as num?)?.toInt() ?? 0);
+    }
+    for (final entry in grouped.entries) {
+      final points = entry.value..sort(compareRows);
+      double km = 0;
+      for (var i = 1; i < points.length; i++) {
+        final a = points[i - 1], b = points[i];
+        km += const Distance().as(
+          LengthUnit.Kilometer,
+          LatLng((a['lat'] as num).toDouble(), (a['lng'] as num).toDouble()),
+          LatLng((b['lat'] as num).toDouble(), (b['lng'] as num).toDouble()),
+        );
+      }
+      distances[entry.key] = km;
+    }
+    final totalKm = distances.values.fold<double>(0, (sum, value) => sum + value);
+    final dayLabel = '${day.year.toString().padLeft(4, '0')}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}';
+    final out = StringBuffer()
+      ..writeln('<?xml version="1.0" encoding="UTF-8"?>')
+      ..writeln('<gpx version="1.1" creator="TOKE" xmlns="http://www.topografix.com/GPX/1/1">')
+      ..writeln('<metadata><name>${_xmlEscape(team.title)} · $dayLabel</name><desc>Фактическое расстояние по GPS-точкам: ${totalKm.toStringAsFixed(3)} км</desc></metadata>');
+    var pointCount = 0;
+    for (final entry in grouped.entries.toList()..sort((a, b) => a.key.compareTo(b.key))) {
+      final member = entry.key;
+      final points = entry.value;
+      pointCount += points.length;
+      final memberName = member >= 0 && member < team.memberNames.length
+          ? team.memberNames[member]
+          : 'Участник ${member + 1}';
+      final km = distances[member] ?? 0;
+      out.writeln('<trk><name>${_xmlEscape(memberName)}</name><desc>Фактическое расстояние по GPS-точкам: ${km.toStringAsFixed(3)} км</desc><trkseg>');
+      for (final row in points) {
+        final lat = (row['lat'] as num).toDouble();
+        final lng = (row['lng'] as num).toDouble();
+        final rawTime = (row['fix_at'] ?? row['created_at'] ?? '').toString();
+        final time = DateTime.tryParse(rawTime)?.toUtc().toIso8601String();
+        out.write('<trkpt lat="${lat.toStringAsFixed(7)}" lon="${lng.toStringAsFixed(7)}">');
+        if (time != null) out.write('<time>$time</time>');
+        out.writeln('</trkpt>');
+      }
+      out.writeln('</trkseg></trk>');
+    }
+    out.writeln('</gpx>');
+    return DailyTrackExport(
+      gpx: out.toString(),
+      kilometers: totalKm,
+      pointCount: pointCount,
+      memberKilometers: distances,
+    );
+  }
+
   /// Последняя сетевая ошибка (для вкладки «Связь»)
   String? networkError;
 
@@ -1187,6 +1403,7 @@ class AppState extends ChangeNotifier {
             }
           }
           if (tid != null && lat != null && lng != null) {
+            clearedTrackDisplay.remove(tid);
             final list = liveTracks.putIfAbsent(tid, () => []);
             if (list.length > 3000) list.removeRange(0, list.length - 3000);
             // не дублируем одну и ту же точку
@@ -1211,7 +1428,7 @@ class AppState extends ChangeNotifier {
       // 2) Отметки судей и SOS
       final resEvents = await _get('$_eventsUrl'
           '?select=id,team_id,cp_id,kind,time_label,comment,lat,lng,created_at'
-          '&kind=in.(0,1,2,3,4)&id=gt.$_eventsCursor&order=id.asc&limit=100');
+          '&kind=in.(0,1,2,3,4,6)&id=gt.$_eventsCursor&order=id.asc&limit=100');
       if (resEvents != null &&
           resEvents.statusCode >= 200 &&
           resEvents.statusCode < 300) {
@@ -1392,6 +1609,11 @@ class AppState extends ChangeNotifier {
             logEntries.insert(0, "${ev.timeLabel} — ${team.title}: SOS СНЯТ (с другого устройства)");
             _trimLog();
           }
+          break;
+        case 6: // комментарий гонщика — не меняет статус команды/КП
+          logEntries.insert(0,
+              "${ev.timeLabel} — ${team.title}: комментарий гонщика — ${ev.comment}");
+          _trimLog();
           break;
       }
     }
@@ -1595,6 +1817,7 @@ class AppState extends ChangeNotifier {
     riderTeamId = teamId;
     riderImei = imei;
     riderMemberIndex = memberIndex == 1 ? 1 : 0;
+    await loadRiderOdometer(teamId: teamId, memberIndex: riderMemberIndex);
     riderTracking = true;
     riderPoints = 0;
     notifyListeners();

@@ -1,4 +1,8 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import '../state/app_state.dart';
@@ -92,10 +96,95 @@ class MapScreen extends StatelessWidget {
       ? s.teams.where((t) => t.id == s.myTeamId)
       : s.teams;
 
-  /// Правка справочников доступна только в роли «Штаб».
-  void _denied(BuildContext ctx) => ScaffoldMessenger.of(ctx).showSnackBar(
-      const SnackBar(content: Text("Правка доступна только в роли «Штаб». "
-          "Сменить роль — кнопка 👤 в шапке.")));
+  /// Удаляет из вида только локальные линии; облачная GPS-история остаётся.
+  Future<void> _clearVisibleTracks(BuildContext context) async {
+    final teams = _visibleTeams(state)
+        .where((t) => state.selectedTeamIds.isEmpty || state.selectedTeamIds.contains(t.id))
+        .toList();
+    if (teams.isEmpty) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Очистить линии с карты?'),
+        content: Text(
+          'Будут скрыты линии ${teams.length == 1 ? 'команды' : 'видимых команд'}. '
+          'GPS-история в Supabase не удаляется; новые точки снова появятся на карте.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
+          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Очистить')),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      for (final team in teams) {
+        state.clearDisplayedTrack(team.id);
+      }
+    }
+  }
+
+  Future<void> _exportDailyTrack(BuildContext context) async {
+    final teams = _visibleTeams(state)
+        .where((t) => state.selectedTeamIds.isEmpty || state.selectedTeamIds.contains(t.id))
+        .toList();
+    if (teams.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Нет доступных команд для экспорта.')));
+      return;
+    }
+    Team? team = teams.first;
+    if (teams.length > 1) {
+      team = await showDialog<Team>(
+        context: context,
+        builder: (ctx) => SimpleDialog(
+          title: const Text('Выберите команду'),
+          children: [for (final candidate in teams)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, candidate),
+              child: Text(candidate.title),
+            )],
+        ),
+      );
+      if (team == null) return;
+    }
+    final selectedTeam = team;
+    if (selectedTeam == null) return;
+    final now = state.moscowNow;
+    final day = await showDatePicker(
+      context: context,
+      initialDate: DateTime(now.year, now.month, now.day),
+      firstDate: DateTime(2000),
+      lastDate: DateTime(now.year + 1),
+      helpText: 'Выберите московский день для GPX',
+    );
+    if (day == null || !context.mounted) return;
+    try {
+      final result = await state.exportDailyTrackGpx(selectedTeam, day);
+      if (!context.mounted) return;
+      if (result.pointCount == 0) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('За выбранный день GPS-точек не найдено.')));
+        return;
+      }
+      final date = '${day.year.toString().padLeft(4, '0')}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}';
+      final safeTeam = selectedTeam.title.replaceAll(RegExp(r'[^a-zA-Z0-9_-]+'), '_');
+      final filename = 'toke_${safeTeam}_$date.gpx';
+      await Share.shareXFiles(
+        [XFile.fromData(Uint8List.fromList(utf8.encode(result.gpx)),
+            mimeType: 'application/gpx+xml', name: filename)],
+        subject: 'GPS-трек ${selectedTeam.title} за $date',
+      );
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('GPX: ${result.pointCount} точек, ${result.kilometers.toStringAsFixed(2)} км по GPS.'),
+        duration: const Duration(seconds: 5),
+      ));
+    } catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Не удалось экспортировать GPX: $e')));
+    }
+  }
 
   /// Снятие SOS штабом требует явного подтверждения и оставляет запись в журнале.
   Future<void> _clearSosFor(BuildContext context, Team team) async {
@@ -171,9 +260,9 @@ class MapScreen extends StatelessWidget {
             width: 46,
             height: 46,
             child: GestureDetector(
-              onTap: () => state.canEdit
-                  ? showCpSheet(context, state, c.id)
-                  : _denied(context),
+              onTap: state.canEdit
+                  ? () => showCpSheet(context, state, c.id)
+                  : null,
               child: Column(
                 children: [
                   CircleAvatar(
@@ -235,9 +324,9 @@ class MapScreen extends StatelessWidget {
             width: 46,
             height: 46,
             child: GestureDetector(
-              onTap: () => state.canEdit
-                  ? showTeamSheet(context, state, t.id)
-                  : _denied(context),
+              onTap: state.canEdit
+                  ? () => showTeamSheet(context, state, t.id)
+                  : null,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -277,6 +366,7 @@ class MapScreen extends StatelessWidget {
               !state.selectedTeamIds.contains(t.id)) {
             continue;
           }
+          if (state.clearedTrackDisplay.contains(t.id)) continue;
           final stale = !state.hasFreshFix(t.id);
           final memberLines = state.teamMemberTracks(t);
           if (memberLines.isEmpty) {
@@ -300,16 +390,34 @@ class MapScreen extends StatelessWidget {
         return Column(
           children: [
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              child: Row(children: [
-                Expanded(
-                    child: Text(
-                        "Команд: ${state.teams.length} • ${state.nowLabel}",
-                        style: const TextStyle(fontWeight: FontWeight.bold))),
-                if (!state.liveMode && state.role == AppRole.staff)
-                  ElevatedButton(
-                      onPressed: state.toggleSimulation,
-                      child: Text(state.simulating ? "⏸ Пауза" : "▶ Тест")),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+              child: Column(children: [
+                Row(children: [
+                  Expanded(
+                      child: Text(
+                          "Команд: ${state.teams.length} • ${state.nowLabel}",
+                          style: const TextStyle(fontWeight: FontWeight.bold))),
+                  if (!state.liveMode && state.role == AppRole.staff)
+                    ElevatedButton(
+                        onPressed: state.toggleSimulation,
+                        child: Text(state.simulating ? "⏸ Пауза" : "▶ Тест")),
+                ]),
+                if (state.role != AppRole.rider) ...[
+                  const SizedBox(height: 4),
+                  Row(children: [
+                  Expanded(child: OutlinedButton.icon(
+                    onPressed: () => _clearVisibleTracks(context),
+                    icon: const Icon(Icons.clear_all, size: 18),
+                    label: const Text('Очистить линии'),
+                  )),
+                  const SizedBox(width: 8),
+                  Expanded(child: ElevatedButton.icon(
+                    onPressed: () => _exportDailyTrack(context),
+                    icon: const Icon(Icons.file_download_outlined, size: 18),
+                    label: const Text('Экспорт GPX'),
+                  )),
+                  ]),
+                ],
               ]),
             ),
             Expanded(
@@ -535,9 +643,9 @@ class MapScreen extends StatelessWidget {
                             ],
                           ),
                           onTap: () => state.toggleTeamFilter(t.id),
-                          onLongPress: () => state.canEdit
-                              ? showTeamSheet(context, state, t.id)
-                              : _denied(context),
+                          onLongPress: state.canEdit
+                              ? () => showTeamSheet(context, state, t.id)
+                              : null,
                         ),
                       ),
                     ),

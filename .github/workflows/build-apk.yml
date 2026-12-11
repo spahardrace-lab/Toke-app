@@ -188,6 +188,18 @@ jobs:
           else:
               print(f'OK   офлайн-карты: {len(tile_files)} PNG, {tile_bytes / 1024 / 1024:.1f} MiB')
 
+          # Flutter включает только файлы из явно объявленных assets-папок.
+          declared = set(re.findall(
+              r'^\s*-\s+(assets/(?:offline_map|offline_topography)/[^#\s]+)\s*$',
+              pub_text, re.MULTILINE))
+          required_dirs = {p.parent.as_posix() + '/' for p in tile_files}
+          missing_dirs = sorted(required_dirs - declared)
+          if missing_dirs:
+              bad.append(('pubspec.yaml',
+                          f'{len(missing_dirs)} папок с тайлами не объявлены в flutter.assets'))
+          else:
+              print(f'OK   pubspec.yaml объявляет все {len(required_dirs)} папок с тайлами')
+
           # лишние плоские копии
           junk = ['lib/app_state.dart','lib/models.dart','lib/main_old.dart',
                   'lib/map_screen.dart','lib/judge_screen.dart','lib/rider_screen.dart',
@@ -212,12 +224,12 @@ jobs:
             'lib/state/app_state.dart': ['Future<String?> loginAs', 'Future<void> logout()', 'Future<void> clearSos',
                                          'MapLayerType mapLayer', 'MapLayerType.offlineRoads', 'setMapLayer(MapLayerType layer)', 'suspiciousLegs',
                                          'bool get needsLogin', 'bool hasFreshFix',
-                                         'lastFixAt'],
-            'lib/main.dart': ['LoginScreen', 'Выход', 'Future<void> _logout()'],
+                                         'lastFixAt', 'sendRiderComment', 'riderDistanceKm', "'kind': 6"],
+            'lib/main.dart': ['LoginScreen', 'Выход', 'Future<void> _logout()', 'RiderScreen(state: state)'],
             'lib/screens/map_screen.dart': ['кнопка «помощь не нужна»', 'AppRole.staff &&',
                                            '_clearSosFor', 'hasFreshFix', 'нет данных',
                                            'PopupMenuButton<MapLayerType>', 'setMapLayer', 'AssetTileProvider()', 'assets/offline_map/{z}/{x}/{y}.png', 'assets/offline_topography/{z}/{x}/{y}.png'],
-            'lib/screens/rider_screen.dart': ['_HoldToSosButton', 'SOS ПОДАН'],
+            'lib/screens/rider_screen.dart': ['_HoldToSosButton', 'SOS ПОДАН', 'Пройдено по GPS', 'Добавить комментарий штабу'],
             'lib/screens/settings_screen.dart': ['kind == 5', 'acked=true'],
             'lib/screens/judge_screen.dart': ['clearSos'],
             'lib/screens/login_screen.dart': ['loginAs', 'без пароля'],
@@ -244,7 +256,7 @@ jobs:
                   print('  ✗ ' + f + '  ->  ' + why)
               print('-' * 70)
               print('Исправьте устаревшие файлы по путям, перечисленным выше.')
-              print('Для текущей версии распакуйте TOKE_GitHub_1.9.6_27.zip в корень')
+              print('Для текущей версии распакуйте TOKE_GitHub_1.9.7_28_rider-test.zip в корень')
               print('репозитория с заменой совпадающих файлов и повторите запуск workflow.')
               print('=' * 70)
               sys.exit(1)
@@ -346,6 +358,24 @@ jobs:
                   p.write_text(text)
                   print('Зеркало Maven Central добавлено:', p)
           PY
+          FLUTTER_ROOT="$(dirname "$(dirname "$(command -v flutter)")")"
+          FLUTTER_SETTINGS="$FLUTTER_ROOT/packages/flutter_tools/gradle/settings.gradle.kts"
+          python3 - "$FLUTTER_SETTINGS" <<'PY'
+          import pathlib, sys
+          p = pathlib.Path(sys.argv[1])
+          if not p.is_file():
+              raise SystemExit(f'Не найден Gradle settings Flutter SDK: {p}')
+          text = p.read_text(encoding='utf-8')
+          mirror = 'maven("https://maven-central.storage-download.googleapis.com/maven2/")'
+          if mirror not in text:
+              if 'mavenCentral()' not in text:
+                  raise SystemExit(f'В {p} не найдена точка подключения Maven Central')
+              text = text.replace('mavenCentral()', mirror + '\n        mavenCentral()', 1)
+              p.write_text(text, encoding='utf-8')
+              print('Зеркало добавлено в Gradle Flutter SDK:', p)
+          else:
+              print('Зеркало уже есть в Gradle Flutter SDK:', p)
+          PY
 
       - name: Сборка APK (повтор только при HTTP 429)
         shell: bash
@@ -376,18 +406,29 @@ jobs:
               exit "$code"
             fi
           done
+      - name: Проверить, что офлайн-тайлы вошли в APK
+        run: |
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          PACKED_TILE_COUNT=$(unzip -Z1 "$APK" | grep -E -c '^assets/flutter_assets/assets/offline_(map|topography)/.*\.png$' || true)
+          echo "Офлайн-тайлов внутри APK: $PACKED_TILE_COUNT"
+          if [ "$PACKED_TILE_COUNT" -lt 2900 ]; then
+            echo "ОШИБКА: тайлы есть в исходниках, но не упакованы в APK. Проверьте flutter.assets в pubspec.yaml."
+            exit 1
+          fi
       - name: Что внутри сборки
         run: |
           VER=$(grep '^version:' pubspec.yaml | sed 's/version: //;s/+/_/')
           STAMP=$(grep 'buildStamp' lib/config.dart | sed "s/.*= *'//;s/'.*//")
           TILE_COUNT=$(find assets/offline_map assets/offline_topography -type f -name '*.png' | wc -l)
+          APK_TILE_COUNT=$(unzip -Z1 build/app/outputs/flutter-apk/app-release.apk | grep -E -c '^assets/flutter_assets/assets/offline_(map|topography)/.*\.png$' || true)
           TILE_SIZE=$(du -sb assets/offline_map assets/offline_topography | awk '{s+=$1} END {printf "%.1f MiB", s/1024/1024}')
           ROLES=$(grep -c 'AppRole' lib/main.dart || true)
           {
             echo "СБОРКА TOKE"
             echo "версия:     $VER"
             echo "отпечаток:  $STAMP"
-            echo "офлайн-карты: $TILE_COUNT PNG, $TILE_SIZE"
+            echo "офлайн-карты в исходниках: $TILE_COUNT PNG, $TILE_SIZE"
+            echo "офлайн-карты внутри APK: $APK_TILE_COUNT PNG (должно быть не меньше 2900)"
             echo "ролей в main: $ROLES (должно быть больше 10)"
             echo ""
             echo "Проверка на телефоне: в шапке должно быть"
