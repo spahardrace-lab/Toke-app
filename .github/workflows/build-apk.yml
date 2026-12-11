@@ -59,7 +59,7 @@ jobs:
 
           targets = {
               'lib/main.dart':            ('main.dart', 'Future<void> _logout()'),
-              'lib/config.dart':          ('config.dart', 'appVersion'),
+              'lib/config.dart':          ('config.dart', 'speedReviewThreshold'),
               'lib/models/models.dart':   ('models.dart', 'String get title'),
               'lib/data/toke_data.dart':  ('toke_data.dart', 'totalKm'),
               'lib/state/app_state.dart': ('app_state.dart', 'fix_at'),
@@ -214,14 +214,14 @@ jobs:
               for f, why in stale:
                   print('  ✗ ' + f + '  ->  ' + why)
               print('-' * 70)
-              print('Заменить целиком из toke-upload.zip:')
+              print('Замените перечисленные файлы в репозитории по точным путям:')
+              print('  lib/config.dart                 <- kod/2_config.dart (имя назначения: config.dart)')
               print('  lib/state/app_state.dart        <- kod/3_app_state.dart')
               print('  lib/main.dart                   <- kod/8_main.dart')
               print('  lib/screens/map_screen.dart     <- kod/7_map_screen.dart')
               print('  lib/screens/rider_screen.dart   <- kod/17_rider_screen.dart')
               print('  lib/screens/settings_screen.dart<- kod/16_settings_screen.dart')
               print('  lib/screens/login_screen.dart   <- kod/15_login_screen.dart')
-              print('  lib/config.dart                 <- kod/2_config.dart')
               print('=' * 70)
               sys.exit(1)
 
