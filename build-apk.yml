@@ -9,35 +9,426 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Setup Java
-        uses: actions/setup-java@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: 'zulu'
           java-version: '17'
 
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.22.0'
           channel: 'stable'
 
-      - name: Install dependencies
-        run: flutter pub get
-
-      - name: Create Android platform if missing
+      - name: Разложить файлы по местам (регистр, вложенность, копии)
         run: |
-          if [ ! -d "android" ]; then
-            flutter create . --project-name toke_app --platforms=android
+          python3 - <<'PY'
+          import pathlib, shutil
+
+          root = pathlib.Path('.')
+          SKIP = {'.git', 'build', '.dart_tool'}
+
+          print('== корень репозитория ==')
+          for p in sorted(root.iterdir()):
+              print('   ', p.name + ('/' if p.is_dir() else ''))
+
+          def find(name):
+              out = []
+              for p in root.rglob(name):
+                  if p.is_file() and not (set(p.parts) & SKIP):
+                      out.append(p)
+              return out
+
+          def best(name, marker=None):
+              cands = find(name)
+              if not cands:
+                  return None
+              if marker:
+                  markers = marker if isinstance(marker, (list, tuple)) else [marker]
+                  ok = []
+                  for p in cands:
+                      try:
+                          text = p.read_text(encoding='utf-8', errors='ignore')
+                          if all(m in text for m in markers):
+                              ok.append(p)
+                      except Exception:
+                          pass
+                  if ok:
+                      cands = ok
+              cands.sort(key=lambda p: p.stat().st_size, reverse=True)
+              return cands[0]
+
+          targets = {
+              'lib/main.dart':            ('main.dart', 'Future<void> _logout()'),
+              'lib/config.dart':          ('config.dart', ('appVersion', 'speedReviewThreshold')),
+              'lib/models/models.dart':   ('models.dart', 'String get title'),
+              'lib/data/toke_data.dart':  ('toke_data.dart', 'totalKm'),
+              'lib/state/app_state.dart': ('app_state.dart', 'fix_at'),
+          }
+          screens = ['map_screen.dart', 'table_screen.dart', 'bars_screen.dart',
+                     'judge_screen.dart', 'rider_screen.dart', 'settings_screen.dart',
+                     'cp_editor.dart', 'team_editor.dart', 'analytics_screen.dart',
+                     'my_team_screen.dart', 'login_screen.dart']
+          screen_markers = {
+              'map_screen.dart': '_clearSosFor',
+              'rider_screen.dart': 'memberIndex',
+              'team_editor.dart': 'Категория награждения',
+              'analytics_screen.dart': 'ИТОГИ ПО ЗАЧЁТАМ',
+              'login_screen.dart': 'loginAs',
+          }
+          for f in screens:
+              targets['lib/screens/' + f] = (f, screen_markers.get(f))
+
+          missing = []
+          for dest, (name, marker) in targets.items():
+              src = best(name, marker)
+              if src is None:
+                  missing.append(dest)
+                  continue
+              d = pathlib.Path(dest)
+              d.parent.mkdir(parents=True, exist_ok=True)
+              if src.resolve() != d.resolve():
+                  shutil.copy2(src, d)
+              print('ОК  ' + dest + '   <- ' + str(src))
+
+          if missing:
+              print('')
+              print('=' * 70)
+              print('НЕ НАЙДЕНЫ ФАЙЛЫ (их нет в репозитории вообще):')
+              for m in missing:
+                  print('   ✗ ' + m)
+              print('')
+              print('Загрузите архив toke-repo-clean.zip и распакуйте его так,')
+              print('чтобы в репозитории была папка lib с подпапками:')
+              print('   lib/main.dart, lib/config.dart, lib/models/, lib/data/,')
+              print('   lib/state/, lib/screens/')
+              print('=' * 70)
+              raise SystemExit(1)
+
+          # убрать лишние плоские копии в корне lib (они уже скопированы на места)
+          for junk in ['models.dart', 'toke_data.dart', 'app_state.dart',
+                       'map_screen.dart', 'table_screen.dart', 'bars_screen.dart',
+                       'judge_screen.dart', 'rider_screen.dart', 'settings_screen.dart',
+                       'cp_editor.dart', 'team_editor.dart']:
+              j = pathlib.Path('lib') / junk
+              if j.exists():
+                  j.unlink()
+                  print('удалена лишняя копия lib/' + junk)
+
+          for junk_dir in ['lib/2_v_lib', 'lib/1_v_koren', 'Lib', 'lib/lib']:
+              j = pathlib.Path(junk_dir)
+              if j.is_dir():
+                  shutil.rmtree(j, ignore_errors=True)
+                  print('удалена папка ' + junk_dir)
+
+          print('== итог: lib ==')
+          for p in sorted(pathlib.Path('lib').iterdir()):
+              print('   ', p.name + ('/' if p.is_dir() else ''))
+          PY
+
+      - name: Проверка структуры проекта
+        run: |
+          python3 - <<'PY'
+          import pathlib, sys, re
+          checks = {
+            'pubspec.yaml': ['version:', 'assets/common/', 'assets/offline_map/', 'assets/offline_topography/'],
+            'lib/main.dart': ['config.dart', 'LoginScreen', 'AnalyticsScreen', 'MyTeamScreen'],
+            'lib/config.dart': ['appVersion', 'cpPins', 'supabaseUrl'],
+            'lib/models/models.dart': ['enum MapLayerType', 'String get title', 'stopMin', 'startNumber', 'String cat'],
+            'lib/data/toke_data.dart': ['totalKm', 'static final List<Checkpoint> checkpoints'],
+            'lib/state/app_state.dart': ['remoteCpsCount', 'pullFromCloud', 'ackEvent', 'checkVisit', 'undoLastVisit', 'liveClockLabel', 'enum AppRole', 'TeamStats', 'bestLegOwners', 'ForegroundNotificationConfig', 'member_index', 'lastMemberFix', 'cat', 'fix_at', 'accuracy_m', 'speed_mps', 'heading_deg', 'altitude_m', 'resumeRiderIfNeeded', 'moscowNow', 'stampIso', 'zoneLooksWrong',
+                                         'addCheckpoint', 'nextCp', 'startRiderTracking',
+                                         'sentCount', 'kmFor', 'addTeam'],
+            'lib/screens/map_screen.dart': ['kTileSources', 'fallbackUrl', 'teamMemberTracks'],
+            'lib/screens/settings_screen.dart': ['remoteTeamsCount', 'pushDirectories', 'liveMode'],
+            'lib/screens/judge_screen.dart': ['activeCpTimers', 'clearLog', 'ПРИХОД'],
+            'lib/screens/rider_screen.dart': ['startRiderTracking', 'memberIndex', 'compact: true', 'SOS ПОДАН'],
+            'lib/screens/table_screen.dart': ['showTeamSheet'],
+            'lib/screens/bars_screen.dart': ['state.kmFor'],
+            'lib/screens/cp_editor.dart': ['showCpSheet', 'deleteCheckpoint'],
+            'lib/screens/team_editor.dart': ['showTeamSheet', 'updateTeam', 'Категория награждения', 'ровно двух участников'],
+            'lib/screens/analytics_screen.dart': ['TeamStats', 'legsOf', 'bestLegOwners', 'ИТОГИ ПО ЗАЧЁТАМ', 'СРАВНИТЬ ЗАЧЁТЫ'],
+            'lib/screens/my_team_screen.dart': ['myTeam', 'nextCp'],
+            'lib/screens/login_screen.dart': ['loginAs', 'AppRole.spectator', 'без пароля'],
+          }
+          bad = []
+          for f, marks in checks.items():
+              p = pathlib.Path(f)
+              if not p.exists():
+                  bad.append((f, 'ФАЙЛА НЕТ')); continue
+              t = p.read_text(encoding='utf-8', errors='ignore')
+              miss = [m for m in marks if m not in t]
+              if miss: bad.append((f, 'нет: ' + ', '.join(miss)))
+              else: print('OK   ' + f)
+
+          # Версия в шапке приложения и версия Android-пакета обязаны совпадать.
+          pub_text = pathlib.Path('pubspec.yaml').read_text(encoding='utf-8')
+          cfg_text = pathlib.Path('lib/config.dart').read_text(encoding='utf-8')
+          pub_match = re.search(r'^version:\s*(\S+)', pub_text, re.MULTILINE)
+          app_match = re.search(r"appVersion\s*=\s*'([^']+)'", cfg_text)
+          if not pub_match or not app_match:
+              bad.append(('version', 'не удалось прочитать pubspec.yaml и lib/config.dart'))
+          elif pub_match.group(1) != app_match.group(1):
+              bad.append(('version', 'pubspec.yaml=' + pub_match.group(1) +
+                          ', lib/config.dart=' + app_match.group(1) + ' — версии расходятся'))
+          else:
+              print('OK   version ' + pub_match.group(1) + ' совпадает в приложении и APK')
+
+          # Не допускаем APK без скоммиченных офлайн-тайлов.
+          tile_dirs = [pathlib.Path('assets/offline_map'),
+                       pathlib.Path('assets/offline_topography')]
+          tile_files = [p for d in tile_dirs if d.exists()
+                        for p in d.rglob('*.png') if p.is_file()]
+          tile_bytes = sum(p.stat().st_size for p in tile_files)
+          if len(tile_files) < 2900:
+              bad.append(('assets/offline_map + assets/offline_topography',
+                          f'найдено {len(tile_files)} PNG-тайлов; требуется не менее 2900. '
+                          'Добавьте обе папки assets целиком в GitHub.'))
+          else:
+              print(f'OK   офлайн-карты: {len(tile_files)} PNG, {tile_bytes / 1024 / 1024:.1f} MiB')
+
+          # Flutter включает только файлы из явно объявленных assets-папок.
+          declared = set(re.findall(
+              r'^\s*-\s+(assets/(?:offline_map|offline_topography)/[^#\s]+)\s*$',
+              pub_text, re.MULTILINE))
+          required_dirs = {p.parent.as_posix() + '/' for p in tile_files}
+          missing_dirs = sorted(required_dirs - declared)
+          if missing_dirs:
+              bad.append(('pubspec.yaml',
+                          f'{len(missing_dirs)} папок с тайлами не объявлены в flutter.assets'))
+          else:
+              print(f'OK   pubspec.yaml объявляет все {len(required_dirs)} папок с тайлами')
+
+          # лишние плоские копии
+          junk = ['lib/app_state.dart','lib/models.dart','lib/main_old.dart',
+                  'lib/map_screen.dart','lib/judge_screen.dart','lib/rider_screen.dart',
+                  'lib/table_screen.dart','lib/bars_screen.dart','lib/toke_data.dart']
+          for j in junk:
+              if pathlib.Path(j).exists():
+                  bad.append((j, 'ЛИШНЯЯ КОПИЯ в корне lib — удалить'))
+          if pathlib.Path('lib/2_v_lib').exists():
+              bad.append(('lib/2_v_lib', 'ЛИШНЯЯ ПАПКА-АРХИВ — удалить'))
+          if bad:
+              print('\n' + '='*70)
+              print('СБОРКА ОСТАНОВЛЕНА: структура проекта не та.')
+              print('='*70)
+              for f, why in bad: print('  ✗ ' + f + '  ->  ' + why)
+              print('='*70)
+              sys.exit(1)
+          # ── СВЕРКА ВЕРСИИ ФАЙЛОВ ─────────────────────────────────
+          # Эти строки есть только в актуальной версии. Если их нет, файл
+          # старый и сборка упадёт на компиляции — скажем об этом заранее.
+          feats = {
+            'lib/config.dart': ['staffPassword', 'riderPassword', 'speedReviewThreshold', 'buildStamp'],
+            'lib/state/app_state.dart': ['Future<String?> loginAs', 'Future<void> logout()', 'Future<void> clearSos',
+                                         'MapLayerType mapLayer', 'MapLayerType.offlineRoads', 'setMapLayer(MapLayerType layer)', 'suspiciousLegs',
+                                         'bool get needsLogin', 'bool hasFreshFix',
+                                         'lastFixAt'],
+            'lib/main.dart': ['LoginScreen', 'Выход', 'Future<void> _logout()'],
+            'lib/screens/map_screen.dart': ['кнопка «помощь не нужна»', 'AppRole.staff &&',
+                                           '_clearSosFor', 'hasFreshFix', 'нет данных',
+                                           'PopupMenuButton<MapLayerType>', 'setMapLayer', 'AssetTileProvider()', 'assets/offline_map/{z}/{x}/{y}.png', 'assets/offline_topography/{z}/{x}/{y}.png'],
+            'lib/screens/rider_screen.dart': ['_HoldToSosButton', 'SOS ПОДАН'],
+            'lib/screens/settings_screen.dart': ['kind == 5', 'acked=true'],
+            'lib/screens/judge_screen.dart': ['clearSos'],
+            'lib/screens/login_screen.dart': ['loginAs', 'без пароля'],
+          }
+          print('\n== сверка версии файлов ==')
+          stale = []
+          for f, marks in feats.items():
+              pth = pathlib.Path(f)
+              if not pth.exists():
+                  stale.append((f, 'файла нет'))
+                  continue
+              t = pth.read_text(encoding='utf-8', errors='ignore')
+              miss = [m for m in marks if m not in t]
+              if miss:
+                  stale.append((f, 'СТАРАЯ ВЕРСИЯ, нет: ' + ', '.join(miss)))
+              else:
+                  print('АКТУАЛЕН  ' + f)
+
+          if stale:
+              print('\n' + '=' * 70)
+              print('ОСТАНОВЛЕНО: файлы старой версии')
+              print('=' * 70)
+              for f, why in stale:
+                  print('  ✗ ' + f + '  ->  ' + why)
+              print('-' * 70)
+              print('Исправьте устаревшие файлы по путям, перечисленным выше.')
+              print('Для текущей версии распакуйте TOKE_GitHub_1.9.6_27.zip в корень')
+              print('репозитория с заменой совпадающих файлов и повторите запуск workflow.')
+              print('=' * 70)
+              sys.exit(1)
+
+          # ── API-РИСКИ: то, что уже роняло сборку ───────────────────
+          risky = {
+            'FontWeight.black': 'нет в Flutter 3.22 — писать FontWeight.w900',
+            'withValues(': 'нет в Flutter 3.22 — писать withOpacity(',
+            'unawaited(': 'нет в dart:async 3.3 — убрать',
+          }
+          print('\n== проверка API под Flutter 3.22 ==')
+          api_bad = []
+          for f in sorted(pathlib.Path('lib').rglob('*.dart')):
+              t = f.read_text(encoding='utf-8', errors='ignore')
+              for k, why in risky.items():
+                  if k in t:
+                      api_bad.append((str(f), k, why))
+          if api_bad:
+              print('=' * 70)
+              print('ОСТАНОВЛЕНО: в коде API, которого нет в Flutter 3.22')
+              print('=' * 70)
+              for f, k, why in api_bad:
+                  print('  ✗ ' + f + ': ' + k + '  — ' + why)
+              print('=' * 70)
+              sys.exit(1)
+          print('API в порядке')
+
+          # версия: только показываем, не блокируем сборку
+          import re
+          ver = '?'
+          for line in pathlib.Path('pubspec.yaml').read_text().splitlines():
+              if line.startswith('version:'):
+                  ver = line.split(':', 1)[1].strip()
+          stamp = '?'
+          for line in pathlib.Path('lib/config.dart').read_text().splitlines():
+              if 'buildStamp' in line and '=' in line:
+                  stamp = line.split('=', 1)[1].strip().strip("';")
+          print('\nВерсия сборки: ' + ver + '  •  отпечаток: ' + stamp)
+          print('Структура верная — собираю APK.')
+          PY
+
+      - run: flutter pub get
+
+      - name: Сверка версии flutter_map
+        run: |
+          python3 - <<'PY'
+          import re, pathlib
+          lock = pathlib.Path('pubspec.lock')
+          v = '?'
+          if lock.exists():
+              m = re.search(r'flutter_map:\s*\n(?:.*\n)*?\s+version: "([^"]+)"', lock.read_text())
+              if m: v = m.group(1)
+          print('flutter_map =', v)
+          pub = pathlib.Path('pubspec.yaml').read_text()
+          print('в pubspec:', re.search(r'flutter_map:.*', pub).group(0))
+          PY
+
+      - run: flutter create . --project-name toke_app --platforms=android
+
+      - name: Kotlin + разрешения GPS
+        run: |
+          sed -i 's/1.7.10/1.9.24/g' android/settings.gradle android/build.gradle 2>/dev/null || true
+          sed -i 's/1.8.10/1.9.24/g' android/settings.gradle android/build.gradle 2>/dev/null || true
+          python3 - <<'PY'
+          import pathlib
+          p = pathlib.Path('android/app/src/main/AndroidManifest.xml')
+          s = p.read_text()
+          perms = ('<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>\n'
+                   '    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>\n'
+                   '    <uses-permission android:name="android.permission.INTERNET"/>\n'
+                   '    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>\n'
+                   '    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION"/>\n'
+                   '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>\n'
+                   '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/>\n'
+                   '    <uses-permission android:name="android.permission.WAKE_LOCK"/>\n'
+                   '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n'
+                   '    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>\n    ')
+          if 'FOREGROUND_SERVICE_LOCATION' not in s:
+              s = s.replace('<application', perms + '<application', 1)
+          # сам сервис GeolocatorLocationService плагин объявляет в своём манифесте,
+          # здесь нужны только разрешения
+          p.write_text(s)
+          print('GPS-разрешения + foreground-сервис добавлены')
+          PY
+          echo "== applicationId =="
+          sed -i 's/applicationId "com.example.toke_app"/applicationId "ru.transonego.toke"/' android/app/build.gradle || true
+
+      - name: Maven Central mirror для защиты от HTTP 429
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          mirror = "maven { url 'https://maven-central.storage-download.googleapis.com/maven2' }"
+          for p in pathlib.Path('android').rglob('*'):
+              if p.name not in ('build.gradle', 'settings.gradle') or not p.is_file():
+                  continue
+              text = p.read_text(encoding='utf-8', errors='ignore')
+              if 'mavenCentral()' in text and mirror not in text:
+                  text = text.replace('mavenCentral()', mirror + '\n            mavenCentral()')
+                  p.write_text(text)
+                  print('Зеркало Maven Central добавлено:', p)
+          PY
+
+      - name: Сборка APK (повтор только при HTTP 429)
+        shell: bash
+        run: |
+          set -o pipefail
+          for attempt in 1 2 3; do
+            echo "Сборка, попытка $attempt из 3"
+            log_file=$(mktemp)
+            set +e
+            flutter build apk --release 2>&1 | tee "$log_file"
+            code=${PIPESTATUS[0]}
+            set -e
+            if [ "$code" -eq 0 ]; then
+              rm -f "$log_file"
+              exit 0
+            fi
+            if ! grep -Eqi '429|Too Many Requests' "$log_file"; then
+              echo "Ошибка не похожа на ограничение Maven; повтор не выполняю."
+              rm -f "$log_file"
+              exit "$code"
+            fi
+            rm -f "$log_file"
+            if [ "$attempt" -lt 3 ]; then
+              delay=$((attempt * 30))
+              echo "Maven вернул HTTP 429; повтор через ${delay} секунд."
+              sleep "$delay"
+            else
+              exit "$code"
+            fi
+          done
+      - name: Проверить, что офлайн-тайлы вошли в APK
+        run: |
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          PACKED_TILE_COUNT=$(unzip -Z1 "$APK" | grep -E -c '^assets/flutter_assets/assets/offline_(map|topography)/.*\.png$' || true)
+          echo "Офлайн-тайлов внутри APK: $PACKED_TILE_COUNT"
+          if [ "$PACKED_TILE_COUNT" -lt 2900 ]; then
+            echo "ОШИБКА: тайлы есть в исходниках, но не упакованы в APK. Проверьте flutter.assets в pubspec.yaml."
+            exit 1
           fi
+      - name: Что внутри сборки
+        run: |
+          VER=$(grep '^version:' pubspec.yaml | sed 's/version: //;s/+/_/')
+          STAMP=$(grep 'buildStamp' lib/config.dart | sed "s/.*= *'//;s/'.*//")
+          TILE_COUNT=$(find assets/offline_map assets/offline_topography -type f -name '*.png' | wc -l)
+          APK_TILE_COUNT=$(unzip -Z1 build/app/outputs/flutter-apk/app-release.apk | grep -E -c '^assets/flutter_assets/assets/offline_(map|topography)/.*\.png$' || true)
+          TILE_SIZE=$(du -sb assets/offline_map assets/offline_topography | awk '{s+=$1} END {printf "%.1f MiB", s/1024/1024}')
+          ROLES=$(grep -c 'AppRole' lib/main.dart || true)
+          {
+            echo "СБОРКА TOKE"
+            echo "версия:     $VER"
+            echo "отпечаток:  $STAMP"
+            echo "офлайн-карты в исходниках: $TILE_COUNT PNG, $TILE_SIZE"
+            echo "офлайн-карты внутри APK: $APK_TILE_COUNT PNG (должно быть не меньше 2900)"
+            echo "ролей в main: $ROLES (должно быть больше 10)"
+            echo ""
+            echo "Проверка на телефоне: в шапке должно быть"
+            APP_VER=$(grep '^version:' pubspec.yaml | sed 's/version: //')
+            echo "  v$APP_VER   и   ЖЁЛТАЯ ПЛАШКА «$STAMP»"
+            echo "Если плашки нет — установлен старый main.dart."
+          } > "build/app/outputs/flutter-apk/ЧТО-ВНУТРИ.txt"
+          cat "build/app/outputs/flutter-apk/ЧТО-ВНУТРИ.txt"
 
-      - name: Build APK
-        run: flutter build apk --release
+      - name: Переименовать с версией
+        run: |
+          VER=$(grep '^version:' pubspec.yaml | sed 's/version: //;s/+/_/')
+          cp build/app/outputs/flutter-apk/app-release.apk "build/app/outputs/flutter-apk/toke-$VER.apk"
+          ls -lh build/app/outputs/flutter-apk/
 
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: toke-release-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          path: |
+            build/app/outputs/flutter-apk/*.apk
+            build/app/outputs/flutter-apk/*.txt
