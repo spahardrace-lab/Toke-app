@@ -1,7 +1,7 @@
 name: toke_app
 description: TOKE — Trans-Onego Kite Enduro (карта, судья КП, таблица, гистограмма, офлайн + Supabase)
 publish_to: "none"
-version: 1.9.6+21
+version: 1.9.6+27
 
 environment:
   sdk: ">=3.3.0 <4.0.0"
@@ -25,3 +25,7 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/common/
+    - assets/offline_map/
+    - assets/offline_topography/

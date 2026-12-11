@@ -45,10 +45,12 @@ jobs:
               if not cands:
                   return None
               if marker:
+                  markers = marker if isinstance(marker, (list, tuple)) else [marker]
                   ok = []
                   for p in cands:
                       try:
-                          if marker in p.read_text(encoding='utf-8', errors='ignore'):
+                          text = p.read_text(encoding='utf-8', errors='ignore')
+                          if all(m in text for m in markers):
                               ok.append(p)
                       except Exception:
                           pass
@@ -59,7 +61,7 @@ jobs:
 
           targets = {
               'lib/main.dart':            ('main.dart', 'Future<void> _logout()'),
-              'lib/config.dart':          ('config.dart', 'speedReviewThreshold'),
+              'lib/config.dart':          ('config.dart', ('appVersion', 'speedReviewThreshold')),
               'lib/models/models.dart':   ('models.dart', 'String get title'),
               'lib/data/toke_data.dart':  ('toke_data.dart', 'totalKm'),
               'lib/state/app_state.dart': ('app_state.dart', 'fix_at'),
@@ -128,12 +130,12 @@ jobs:
       - name: Проверка структуры проекта
         run: |
           python3 - <<'PY'
-          import pathlib, sys
+          import pathlib, sys, re
           checks = {
-            'pubspec.yaml': ['version:'],
+            'pubspec.yaml': ['version:', 'assets/common/', 'assets/offline_map/', 'assets/offline_topography/'],
             'lib/main.dart': ['config.dart', 'LoginScreen', 'AnalyticsScreen', 'MyTeamScreen'],
             'lib/config.dart': ['appVersion', 'cpPins', 'supabaseUrl'],
-            'lib/models/models.dart': ['String get title', 'stopMin', 'startNumber', 'String cat'],
+            'lib/models/models.dart': ['enum MapLayerType', 'String get title', 'stopMin', 'startNumber', 'String cat'],
             'lib/data/toke_data.dart': ['totalKm', 'static final List<Checkpoint> checkpoints'],
             'lib/state/app_state.dart': ['remoteCpsCount', 'pullFromCloud', 'ackEvent', 'checkVisit', 'undoLastVisit', 'liveClockLabel', 'enum AppRole', 'TeamStats', 'bestLegOwners', 'ForegroundNotificationConfig', 'member_index', 'lastMemberFix', 'cat', 'fix_at', 'accuracy_m', 'speed_mps', 'heading_deg', 'altitude_m', 'resumeRiderIfNeeded', 'moscowNow', 'stampIso', 'zoneLooksWrong',
                                          'addCheckpoint', 'nextCp', 'startRiderTracking',
@@ -159,6 +161,33 @@ jobs:
               miss = [m for m in marks if m not in t]
               if miss: bad.append((f, 'нет: ' + ', '.join(miss)))
               else: print('OK   ' + f)
+
+          # Версия в шапке приложения и версия Android-пакета обязаны совпадать.
+          pub_text = pathlib.Path('pubspec.yaml').read_text(encoding='utf-8')
+          cfg_text = pathlib.Path('lib/config.dart').read_text(encoding='utf-8')
+          pub_match = re.search(r'^version:\s*(\S+)', pub_text, re.MULTILINE)
+          app_match = re.search(r"appVersion\s*=\s*'([^']+)'", cfg_text)
+          if not pub_match or not app_match:
+              bad.append(('version', 'не удалось прочитать pubspec.yaml и lib/config.dart'))
+          elif pub_match.group(1) != app_match.group(1):
+              bad.append(('version', 'pubspec.yaml=' + pub_match.group(1) +
+                          ', lib/config.dart=' + app_match.group(1) + ' — версии расходятся'))
+          else:
+              print('OK   version ' + pub_match.group(1) + ' совпадает в приложении и APK')
+
+          # Не допускаем APK без скоммиченных офлайн-тайлов.
+          tile_dirs = [pathlib.Path('assets/offline_map'),
+                       pathlib.Path('assets/offline_topography')]
+          tile_files = [p for d in tile_dirs if d.exists()
+                        for p in d.rglob('*.png') if p.is_file()]
+          tile_bytes = sum(p.stat().st_size for p in tile_files)
+          if len(tile_files) < 2900:
+              bad.append(('assets/offline_map + assets/offline_topography',
+                          f'найдено {len(tile_files)} PNG-тайлов; требуется не менее 2900. '
+                          'Добавьте обе папки assets целиком в GitHub.'))
+          else:
+              print(f'OK   офлайн-карты: {len(tile_files)} PNG, {tile_bytes / 1024 / 1024:.1f} MiB')
+
           # лишние плоские копии
           junk = ['lib/app_state.dart','lib/models.dart','lib/main_old.dart',
                   'lib/map_screen.dart','lib/judge_screen.dart','lib/rider_screen.dart',
@@ -181,13 +210,13 @@ jobs:
           feats = {
             'lib/config.dart': ['staffPassword', 'riderPassword', 'speedReviewThreshold', 'buildStamp'],
             'lib/state/app_state.dart': ['Future<String?> loginAs', 'Future<void> logout()', 'Future<void> clearSos',
-                                         'MapLayerType mapLayer', 'setMapLayer(MapLayerType layer)', 'suspiciousLegs',
+                                         'MapLayerType mapLayer', 'MapLayerType.offlineRoads', 'setMapLayer(MapLayerType layer)', 'suspiciousLegs',
                                          'bool get needsLogin', 'bool hasFreshFix',
                                          'lastFixAt'],
             'lib/main.dart': ['LoginScreen', 'Выход', 'Future<void> _logout()'],
             'lib/screens/map_screen.dart': ['кнопка «помощь не нужна»', 'AppRole.staff &&',
                                            '_clearSosFor', 'hasFreshFix', 'нет данных',
-                                           'PopupMenuButton<MapLayerType>', 'setMapLayer'],
+                                           'PopupMenuButton<MapLayerType>', 'setMapLayer', 'AssetTileProvider()', 'assets/offline_map/{z}/{x}/{y}.png', 'assets/offline_topography/{z}/{x}/{y}.png'],
             'lib/screens/rider_screen.dart': ['_HoldToSosButton', 'SOS ПОДАН'],
             'lib/screens/settings_screen.dart': ['kind == 5', 'acked=true'],
             'lib/screens/judge_screen.dart': ['clearSos'],
@@ -214,14 +243,9 @@ jobs:
               for f, why in stale:
                   print('  ✗ ' + f + '  ->  ' + why)
               print('-' * 70)
-              print('Замените перечисленные файлы в репозитории по точным путям:')
-              print('  lib/config.dart                 <- kod/2_config.dart (имя назначения: config.dart)')
-              print('  lib/state/app_state.dart        <- kod/3_app_state.dart')
-              print('  lib/main.dart                   <- kod/8_main.dart')
-              print('  lib/screens/map_screen.dart     <- kod/7_map_screen.dart')
-              print('  lib/screens/rider_screen.dart   <- kod/17_rider_screen.dart')
-              print('  lib/screens/settings_screen.dart<- kod/16_settings_screen.dart')
-              print('  lib/screens/login_screen.dart   <- kod/15_login_screen.dart')
+              print('Исправьте устаревшие файлы по путям, перечисленным выше.')
+              print('Для текущей версии распакуйте TOKE_GitHub_1.9.6_27.zip в корень')
+              print('репозитория с заменой совпадающих файлов и повторите запуск workflow.')
               print('=' * 70)
               sys.exit(1)
 
@@ -356,11 +380,14 @@ jobs:
         run: |
           VER=$(grep '^version:' pubspec.yaml | sed 's/version: //;s/+/_/')
           STAMP=$(grep 'buildStamp' lib/config.dart | sed "s/.*= *'//;s/'.*//")
+          TILE_COUNT=$(find assets/offline_map assets/offline_topography -type f -name '*.png' | wc -l)
+          TILE_SIZE=$(du -sb assets/offline_map assets/offline_topography | awk '{s+=$1} END {printf "%.1f MiB", s/1024/1024}')
           ROLES=$(grep -c 'AppRole' lib/main.dart || true)
           {
             echo "СБОРКА TOKE"
             echo "версия:     $VER"
             echo "отпечаток:  $STAMP"
+            echo "офлайн-карты: $TILE_COUNT PNG, $TILE_SIZE"
             echo "ролей в main: $ROLES (должно быть больше 10)"
             echo ""
             echo "Проверка на телефоне: в шапке должно быть"

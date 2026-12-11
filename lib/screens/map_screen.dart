@@ -6,46 +6,80 @@ import '../models/models.dart';
 import 'cp_editor.dart';
 import 'team_editor.dart';
 
-/// Несколько серверов на каждый слой: если первый недоступен в сети гонщика,
-/// flutter_map автоматически идёт к следующему.
+/// Источник подложки: сетевой тайл-сервер или встроенный пакет PNG.
 class TileSource {
   final String name;
   final List<String> urls;
   final String attr;
-  final int maxZoom;
-  const TileSource(this.name, this.urls, this.attr, [this.maxZoom = 19]);
+  final int minNativeZoom;
+  final int maxNativeZoom;
+  final double maxZoom;
+  final bool bundled;
+  final String? overlayAssetTemplate;
+
+  const TileSource(
+    this.name,
+    this.urls,
+    this.attr, {
+    this.minNativeZoom = 0,
+    this.maxNativeZoom = 19,
+    this.maxZoom = 19,
+    this.bundled = false,
+    this.overlayAssetTemplate,
+  });
 }
 
 const Map<MapLayerType, TileSource> kTileSources = {
+  MapLayerType.offlineRoads: TileSource(
+    "Офлайн · дороги",
+    ["assets/offline_map/{z}/{x}/{y}.png"],
+    "© OpenStreetMap contributors · офлайн",
+    minNativeZoom: 7,
+    maxNativeZoom: 10,
+    maxZoom: 19,
+    bundled: true,
+  ),
+  MapLayerType.offlineRelief: TileSource(
+    "Офлайн · рельеф + дороги",
+    ["assets/offline_map/{z}/{x}/{y}.png"],
+    "© OpenStreetMap · ArcticDEM / PGC CC BY 4.0",
+    minNativeZoom: 7,
+    maxNativeZoom: 10,
+    maxZoom: 19,
+    bundled: true,
+    overlayAssetTemplate: "assets/offline_topography/{z}/{x}/{y}.png",
+  ),
   MapLayerType.topo: TileSource(
-    "Топо",
+    "Топо онлайн",
     [
       "https://a.tile.opentopomap.org/{z}/{x}/{y}.png",
       "https://b.tile.opentopomap.org/{z}/{x}/{y}.png",
       "https://c.tile.opentopomap.org/{z}/{x}/{y}.png",
-      "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
     ],
     "© OpenTopoMap (CC-BY-SA)",
-    17,
+    maxNativeZoom: 17,
+    maxZoom: 17,
   ),
   MapLayerType.osm: TileSource(
-    "Схема",
+    "Схема онлайн",
     [
       "https://a.tile.openstreetmap.org/{z}/{x}/{y}.png",
       "https://b.tile.openstreetmap.org/{z}/{x}/{y}.png",
       "https://c.tile.openstreetmap.org/{z}/{x}/{y}.png",
     ],
     "© OpenStreetMap contributors",
-    19,
+    maxNativeZoom: 19,
+    maxZoom: 19,
   ),
   MapLayerType.satellite: TileSource(
-    "Спутник",
+    "Спутник онлайн",
     [
       "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
       "https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
     ],
     "© Esri World Imagery",
-    18,
+    maxNativeZoom: 18,
+    maxZoom: 18,
   ),
 };
 
@@ -93,6 +127,42 @@ class MapScreen extends StatelessWidget {
       animation: state,
       builder: (_, __) {
         final route = state.checkpoints.map((c) => c.position).toList();
+        final tileSource = kTileSources[state.mapLayer]!;
+        final mapTiles = <Widget>[];
+        if (tileSource.bundled) {
+          mapTiles.add(TileLayer(
+            key: ValueKey('offline-base-${state.mapLayer.name}'),
+            urlTemplate: tileSource.urls.first,
+            tileProvider: AssetTileProvider(),
+            minZoom: 0,
+            minNativeZoom: tileSource.minNativeZoom,
+            maxZoom: tileSource.maxZoom,
+            maxNativeZoom: tileSource.maxNativeZoom,
+            errorImage: const AssetImage('assets/common/blank_tile.png'),
+          ));
+          if (tileSource.overlayAssetTemplate != null) {
+            mapTiles.add(TileLayer(
+              key: const ValueKey('offline-relief-overlay'),
+              urlTemplate: tileSource.overlayAssetTemplate!,
+              tileProvider: AssetTileProvider(),
+              minZoom: 0,
+              minNativeZoom: 7,
+              maxZoom: 19,
+              maxNativeZoom: 11,
+              errorImage: const AssetImage('assets/common/blank_tile.png'),
+            ));
+          }
+        } else {
+          mapTiles.add(TileLayer(
+            key: ValueKey('online-${state.mapLayer.name}'),
+            urlTemplate: tileSource.urls.first,
+            fallbackUrl: tileSource.urls.length > 1 ? tileSource.urls[1] : null,
+            minNativeZoom: tileSource.minNativeZoom,
+            maxZoom: tileSource.maxZoom,
+            maxNativeZoom: tileSource.maxNativeZoom,
+            userAgentPackageName: "ru.transonego.toke",
+          ));
+        }
         final markers = <Marker>[];
 
         for (final c in state.checkpoints) {
@@ -249,19 +319,7 @@ class MapScreen extends StatelessWidget {
                     options: const MapOptions(
                         initialCenter: LatLng(62.35, 35.10), initialZoom: 8),
                     children: [
-                      // fallbackUrl: автоматически переключается на резервный сервер
-                      TileLayer(
-                        key: ValueKey(state.mapLayer),
-                        urlTemplate: kTileSources[state.mapLayer]!.urls.first,
-                        fallbackUrl:
-                            kTileSources[state.mapLayer]!.urls.length > 1
-                                ? kTileSources[state.mapLayer]!.urls[1]
-                                : null,
-                        maxZoom:
-                            kTileSources[state.mapLayer]!.maxZoom.toDouble(),
-                        maxNativeZoom: kTileSources[state.mapLayer]!.maxZoom,
-                        userAgentPackageName: "ru.transonego.toke",
-                      ),
+                      ...mapTiles,
                       PolylineLayer(polylines: polylines),
                       MarkerLayer(markers: markers),
                     ],
@@ -276,7 +334,7 @@ class MapScreen extends StatelessWidget {
                           color: Colors.white70,
                           borderRadius: BorderRadius.circular(4)),
                       child: Text(
-                        kTileSources[state.mapLayer]!.attr,
+                        tileSource.attr,
                         style: const TextStyle(fontSize: 9),
                       ),
                     ),

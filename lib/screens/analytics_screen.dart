@@ -85,7 +85,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                         style: const TextStyle(color: Colors.white70, fontSize: 12.5)),
                     if (alerts.isNotEmpty) ...[
                       const SizedBox(height: 8),
-                      Text("⚠ требуют внимания: ${alerts.length}",
+                      Text("⚠ проверьте: ${alerts.length}",
                           style: TextStyle(
                               color: Colors.orange.shade300,
                               fontWeight: FontWeight.bold)),
@@ -127,6 +127,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
 
   // ───────────────────────── сводка ─────────────────────────
   List<Widget> _summary(List<TeamStats> stats) {
+    final speedScale = stats.fold<double>(30, (scale, s) =>
+        s.avgSpeed > scale ? s.avgSpeed : scale);
     final list = <Widget>[
       _head("Скорость и положение"),
       _rowHeader(['Команда', 'км', 'ср.', 'приб.', 'КП']),
@@ -166,7 +168,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     list.add(const SizedBox(height: 16));
     list.add(_head("Средняя скорость в движении, км/ч"));
     for (final s in stats) {
-      list.add(_bar(s.title, s.avgSpeed, 30,
+      list.add(_bar(s.title, s.avgSpeed, speedScale,
           color: const Color(0xFF0E4A7A),
           labelRight: s.avgSpeed.toStringAsFixed(1)));
     }
@@ -481,8 +483,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                   "Нет данных ${s.lastSeenHoursAgo.toStringAsFixed(1)} ч "
                       "(последнее: ${s.lastSeen})",
                 if (s.suspiciousLegs.isNotEmpty)
-                  "⚠ Ошибка отметки: ${s.suspiciousLegs.join('; ')} "
-                      "— проверьте приход/уход на этих КП",
+                  "⚠ Проверьте время отметок: ${s.suspiciousLegs.join('; ')}",
               ].join('\n'),
             ),
             trailing: Text("${s.kmDone} км",

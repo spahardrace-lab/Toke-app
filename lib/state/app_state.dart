@@ -96,7 +96,7 @@ extension AppRoleInfo on AppRole {
 /// офлайн-очередь, двусторонняя синхронизация с Supabase и правки справочников.
 class AppState extends ChangeNotifier {
   /// Активная подложка карты; выбор хранится на устройстве.
-  MapLayerType mapLayer = MapLayerType.topo;
+  MapLayerType mapLayer = MapLayerType.offlineRoads;
 
   Future<void> setMapLayer(MapLayerType layer) async {
     if (mapLayer == layer) return;
@@ -233,7 +233,7 @@ class AppState extends ChangeNotifier {
       final savedLayer = prefs.getString('toke_map_layer');
       mapLayer = MapLayerType.values.firstWhere(
         (layer) => layer.name == savedLayer,
-        orElse: () => MapLayerType.topo,
+        orElse: () => MapLayerType.offlineRoads,
       );
 
       final rawQueue = prefs.getString('toke_pending_queue');

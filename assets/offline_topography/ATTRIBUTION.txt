@@ -1,0 +1,6 @@
+Terrain overlay derived from ArcticDEM DEM Mosaics, Version 4.1, 10 m product.
+Dataset provided by the Polar Geospatial Center (PGC); accessed 2026-11-30.
+Citation: Porter, Claire, et al., 2023, “ArcticDEM, Version 4.1”, Harvard Dataverse, V1, https://doi.org/10.7910/DVN/3VDC4W, accessed 2026-11-30.
+License: Creative Commons Attribution 4.0 International (CC BY 4.0): https://creativecommons.org/licenses/by/4.0/.
+Modified product: local hillshade and unlabelled 20 m contours; 100 m contours emphasized. Pixels with published MAD >10 m were excluded and locally interpolated to avoid false contours.
+ArcticDEM is a digital surface model (DSM), not a bare-earth terrain model. Source heights are referenced to the WGS84 ellipsoid; no absolute elevation labels are shown. A 10 m posting is not a guarantee of 10 m vertical accuracy. Data are provided as is and are for route orientation, not safety-critical navigation.

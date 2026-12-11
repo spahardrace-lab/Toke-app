@@ -1,7 +1,7 @@
 import 'package:latlong2/latlong.dart';
 
 /// Выбранная картографическая подложка карты.
-enum MapLayerType { topo, osm, satellite }
+enum MapLayerType { offlineRoads, offlineRelief, topo, osm, satellite }
 
 /// Контрольный пункт (редактируемый: имя, км, координаты, обслуживание)
 class Checkpoint {
