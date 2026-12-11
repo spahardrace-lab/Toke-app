@@ -358,6 +358,24 @@ jobs:
                   p.write_text(text)
                   print('Зеркало Maven Central добавлено:', p)
           PY
+          FLUTTER_ROOT="$(dirname "$(dirname "$(command -v flutter)")")"
+          FLUTTER_SETTINGS="$FLUTTER_ROOT/packages/flutter_tools/gradle/settings.gradle.kts"
+          python3 - "$FLUTTER_SETTINGS" <<'PY'
+          import pathlib, sys
+          p = pathlib.Path(sys.argv[1])
+          if not p.is_file():
+              raise SystemExit(f'Не найден Gradle settings Flutter SDK: {p}')
+          text = p.read_text(encoding='utf-8')
+          mirror = 'maven("https://maven-central.storage-download.googleapis.com/maven2/")'
+          if mirror not in text:
+              if 'mavenCentral()' not in text:
+                  raise SystemExit(f'В {p} не найдена точка подключения Maven Central')
+              text = text.replace('mavenCentral()', mirror + '\n        mavenCentral()', 1)
+              p.write_text(text, encoding='utf-8')
+              print('Зеркало добавлено в Gradle Flutter SDK:', p)
+          else:
+              print('Зеркало уже есть в Gradle Flutter SDK:', p)
+          PY
 
       - name: Сборка APK (повтор только при HTTP 429)
         shell: bash
