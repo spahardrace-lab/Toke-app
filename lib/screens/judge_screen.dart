@@ -90,7 +90,9 @@ class _JudgeScreenState extends State<JudgeScreen> {
         final safeCpId = serviced.any((c) => c.id == effectiveCpId)
             ? effectiveCpId
             : serviced.first.id;
-        teamId ??= state.teams.isNotEmpty ? state.teams.first.id : null;
+        if (teamId == null || !state.teams.any((t) => t.id == teamId)) {
+          teamId = state.teams.isNotEmpty ? state.teams.first.id : null;
+        }
 
         final lockedCp =
             state.judgeCpId != null ? serviced.firstWhere((c) => c.id == safeCpId) : null;
@@ -159,6 +161,99 @@ class _JudgeScreenState extends State<JudgeScreen> {
               ),
               ],
             ),
+            Card(
+              color: state.raceStarted ? Colors.blue.shade50 : Colors.amber.shade50,
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: state.raceStarted
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Общий старт: ${state.raceStartLabel} МСК',
+                              style: const TextStyle(fontWeight: FontWeight.bold)),
+                          const SizedBox(height: 4),
+                          Text('${state.teamStartTimes.length} из ${state.teams.length} команд стартовали'),
+                          Text(state.startWindowStatus,
+                              style: TextStyle(
+                                  color: state.startWindowOpen ? Colors.deepOrange.shade800 : Colors.black54,
+                                  fontWeight: FontWeight.w600)),
+                          const Text('Не стартовавшие по истечении 30 минут автоматически получат сход на КП1.',
+                              style: TextStyle(fontSize: 11, color: Colors.black54)),
+                        ],
+                      )
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('Общий старт гонки',
+                              style: TextStyle(fontWeight: FontWeight.bold)),
+                          const SizedBox(height: 4),
+                          Text('Стартовая точка: ${state.startCheckpoint?.name ?? 'КП1'} • окно выхода — 30 минут.'),
+                          const SizedBox(height: 8),
+                          SizedBox(
+                            width: double.infinity,
+                            child: ElevatedButton.icon(
+                              icon: const Icon(Icons.flag),
+                              label: const Text('Объявить старт для всех команд'),
+                              onPressed: () async {
+                                final ok = await showDialog<bool>(
+                                  context: context,
+                                  builder: (dialogContext) => AlertDialog(
+                                    title: const Text('Объявить общий старт?'),
+                                    content: const Text('Всем командам одновременно начнётся 30-минутное окно выхода. Не отметившиеся команды автоматически получат сход на КП1.'),
+                                    actions: [
+                                      TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Отмена')),
+                                      ElevatedButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('СТАРТ')),
+                                    ],
+                                  ),
+                                );
+                                if (ok != true || !context.mounted) return;
+                                final saved = await state.startRace();
+                                if (!context.mounted) return;
+                                ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                                    content: Text(saved ? 'Общий старт зафиксирован: ${state.raceStartLabel} МСК' : 'Не удалось объявить старт.')));
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+              ),
+            ),
+            if (state.role == AppRole.staff)
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Text('Системные сообщения гонщикам',
+                          style: TextStyle(fontWeight: FontWeight.bold)),
+                      const SizedBox(height: 6),
+                      const Text('Рассылка всем командам. Срочные сообщения требуют подтверждения «Принял».',
+                          style: TextStyle(fontSize: 12, color: Colors.black54)),
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        onPressed: () => _composeStaffNotice(context, state),
+                        icon: const Icon(Icons.campaign),
+                        label: const Text('Новое сообщение всем гонщикам'),
+                      ),
+                      for (final notice in state.staffNoticeHistory.take(3))
+                        ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(notice.urgent ? Icons.priority_high : Icons.info_outline,
+                              color: notice.urgent ? Colors.deepOrange : Colors.blueGrey),
+                          title: Text('${notice.urgent ? 'СРОЧНО • ' : ''}${notice.timeLabel}',
+                              maxLines: 1, overflow: TextOverflow.ellipsis),
+                          subtitle: Text(notice.text, maxLines: 2, overflow: TextOverflow.ellipsis),
+                          trailing: notice.urgent
+                              ? Text('${state.noticeAckCount(notice.id)}/${state.noticeTargetCount(notice.id)}',
+                                  style: const TextStyle(fontWeight: FontWeight.bold))
+                              : null,
+                        ),
+                    ],
+                  ),
+                ),
+              ),
             if (state.pendingQueue.isNotEmpty && AppConfig.isOnlineEnabled)
               Padding(
                 padding: const EdgeInsets.only(top: 6),
@@ -207,7 +302,7 @@ class _JudgeScreenState extends State<JudgeScreen> {
                   items: state.teams
                       .map((t) => DropdownMenuItem(
                           value: t.id,
-                          child: Text("${t.title} — ${state.kmFor(t)} км")))
+                          child: Text("${t.title} — ${state.kmFor(t)} км • ${state.statusLabel(t)}")))
                       .toList(),
                   onChanged: (v) => setState(() => teamId = v),
                 ),
@@ -252,6 +347,61 @@ class _JudgeScreenState extends State<JudgeScreen> {
                 onPressed: () => _actBoth(),
                 icon: const Icon(Icons.fast_forward),
                 label: const Text("Уже уехали: приход + уход")),
+            if (teamId != null) ...[
+              const SizedBox(height: 8),
+              Builder(builder: (context) {
+                final selected = state.teams.firstWhere((t) => t.id == teamId);
+                final lastCp = state.lastTakenCheckpointFor(selected);
+                final alreadyWithdrawn = selected.withdrawalCpId != null;
+                final finished = selected.status.startsWith('Финиш');
+                final cpLabel = lastCp == null
+                    ? '—'
+                    : '${lastCp.shortName.isNotEmpty ? lastCp.shortName : lastCp.name} (${lastCp.km} км)';
+                final buttonLabel = alreadyWithdrawn
+                    ? state.statusLabel(selected)
+                    : finished
+                        ? 'Команда уже финишировала'
+                        : 'Сход • последний КП: $cpLabel';
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (state.teamHasStarted(selected.id))
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Text('Старт отмечен ${state.teamStartLabel(selected.id)} МСК',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: Colors.green.shade800, fontWeight: FontWeight.w600)),
+                      ),
+                    if (state.raceStarted && !state.teamHasStarted(selected.id) &&
+                        !alreadyWithdrawn && !finished)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: OutlinedButton.icon(
+                          onPressed: state.startWindowOpen ? _actStart : null,
+                          icon: const Icon(Icons.play_arrow),
+                          label: Text(state.startWindowOpen
+                              ? 'Отметить старт команды'
+                              : 'Окно старта закрыто'),
+                        ),
+                      ),
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.deepOrange.shade800,
+                        side: BorderSide(color: Colors.deepOrange.shade400),
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                      ),
+                      onPressed: alreadyWithdrawn || finished ? null : _actWithdrawal,
+                      icon: const Icon(Icons.flag_circle_outlined),
+                      label: Text(buttonLabel),
+                    ),
+                    if (alreadyWithdrawn && selected.withdrawalTime != null)
+                      Text('Зафиксировано ${selected.withdrawalTime} МСК',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(fontSize: 11, color: Colors.black54)),
+                  ],
+                );
+              }),
+            ],
             if (state.lastRecordInfo != null)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
@@ -263,7 +413,9 @@ class _JudgeScreenState extends State<JudgeScreen> {
                             color: Colors.green.shade800,
                             fontWeight: FontWeight.w600)),
                   ),
-                  TextButton.icon(
+                  if (!state.lastRecordInfo!.contains('СХОД') &&
+                      !state.lastRecordInfo!.contains('СТАРТ'))
+                    TextButton.icon(
                     onPressed: () async {
                       final ok = await state.undoLastVisit();
                       if (!context.mounted) return;
@@ -482,6 +634,113 @@ class _JudgeScreenState extends State<JudgeScreen> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text("✔ ${state.lastRecordInfo ?? ''}")));
+  }
+
+  Future<void> _composeStaffNotice(BuildContext context, AppState state) async {
+    final controller = TextEditingController();
+    var urgent = false;
+    final send = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: const Text('Сообщение всем гонщикам'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: controller,
+                autofocus: true,
+                minLines: 2,
+                maxLines: 5,
+                maxLength: 500,
+                onChanged: (_) => setDialogState(() {}),
+                decoration: const InputDecoration(
+                    labelText: 'Текст сообщения', border: OutlineInputBorder()),
+              ),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                value: urgent,
+                onChanged: (value) => setDialogState(() => urgent = value ?? false),
+                title: const Text('Срочно • потребовать подтверждение'),
+                subtitle: const Text('У гонщиков появится заметная плашка и звуковой сигнал.'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('Отмена')),
+            ElevatedButton.icon(
+              onPressed: controller.text.trim().isEmpty
+                  ? null
+                  : () => Navigator.pop(dialogContext, true),
+              icon: const Icon(Icons.send),
+              label: const Text('Разослать'),
+            ),
+          ],
+        ),
+      ),
+    );
+    final text = controller.text;
+    controller.dispose();
+    if (send != true || text.trim().isEmpty || !context.mounted) return;
+    final id = await state.sendStaffNotice(text, urgent: urgent);
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(id == null
+            ? 'Не удалось создать рассылку.'
+            : 'Сообщение поставлено в рассылку всем командам.')));
+  }
+
+  Future<void> _actStart() async {
+    final state = widget.state;
+    if (teamId == null) return;
+    final team = state.teams.firstWhere((item) => item.id == teamId);
+    final cp = state.startCheckpoint;
+    if (cp == null) return;
+    final ok = await _confirm(
+      context,
+      title: 'СТАРТ КОМАНДЫ',
+      team: team.title,
+      cp: '${cp.id}. ${cp.name}',
+      action: 'Записать фактический выход',
+      warning: 'Отметка должна соответствовать реальному выходу с КП1. Окно закрывается через 30 минут после общего старта.',
+    );
+    if (!ok || !context.mounted) return;
+    final saved = await state.markTeamStarted(team.id);
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(saved
+            ? 'Старт команды записан: ${state.teamStartLabel(team.id)} МСК'
+            : 'Не удалось записать старт: окно могло закрыться или команда уже получила сход.')));
+  }
+
+  Future<void> _actWithdrawal() async {
+    final state = widget.state;
+    if (teamId == null) return;
+    final team = state.teams.firstWhere((e) => e.id == teamId);
+    final cp = state.lastTakenCheckpointFor(team);
+    if (cp == null) {
+      await _alert(context, 'Сход не записан', 'В справочнике нет контрольных пунктов.');
+      return;
+    }
+    final ok = await _confirm(
+      context,
+      title: 'СХОД С ДИСТАНЦИИ',
+      team: team.title,
+      cp: '${cp.id}. ${cp.name} (${cp.km} км)',
+      action: 'Зафиксировать сход',
+      warning: 'В итогах сохранится последний КП с отмеченным приходом. Отметки следующих КП остаются доступны.',
+    );
+    if (!ok || !context.mounted) return;
+    final saved = await state.markTeamWithdrawal(team.id);
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(saved
+          ? 'Сход записан: ${state.statusLabel(team)}'
+          : 'Сход не записан: команда уже финишировала или сход отмечен ранее.'),
+    ));
   }
 
   /// Крупное подтверждение: команда + КП + что именно пишем.

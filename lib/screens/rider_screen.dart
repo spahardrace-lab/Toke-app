@@ -138,6 +138,10 @@ class _RiderScreenState extends State<RiderScreen> {
                 ),
               ],
             ),
+            const SizedBox(height: 10),
+            _buildSosControl(context, state),
+            const SizedBox(height: 8),
+            _buildStaffNotices(context, state),
             const SizedBox(height: 12),
             Card(
               child: ExpansionTile(
@@ -310,7 +314,8 @@ class _RiderScreenState extends State<RiderScreen> {
                   if (team.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.only(top: 6),
-                      child: Text("Команда: ${team.first.title}",
+                      child: Text(
+                          "Команда: ${team.first.title} • ${state.statusLabel(team.first)}",
                           style: const TextStyle(fontSize: 12)),
                     ),
                 ],
@@ -318,86 +323,6 @@ class _RiderScreenState extends State<RiderScreen> {
             ),
             const SizedBox(height: 14),
 
-            // ─── SOS: подача и снятие ───
-            // Кнопка серая и невзрачная, пока беды нет: нажать случайно
-            // в перчатках на воде слишком легко. Подача — через «держать»:
-            // нужно удерживать 2 секунды, случайным касанием не сработает.
-            Builder(builder: (context) {
-              final team = state.teams.where((t) => t.id == teamId).toList();
-              final sosOn = team.isNotEmpty && team.first.status.contains('SOS');
-              if (sosOn) {
-                return Align(
-                  alignment: Alignment.centerRight,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: Colors.red.shade50,
-                      border: Border.all(color: Colors.red.shade300),
-                      borderRadius: BorderRadius.circular(22),
-                    ),
-                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      Icon(Icons.sos, size: 16, color: Colors.red.shade800),
-                      const SizedBox(width: 5),
-                      Text("SOS ПОДАН", style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.red.shade800)),
-                      const SizedBox(width: 6),
-                      TextButton(
-                        style: TextButton.styleFrom(minimumSize: Size.zero, padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5), tapTargetSize: MaterialTapTargetSize.shrinkWrap, foregroundColor: Colors.red.shade800),
-                        onPressed: () async {
-                          final ok = await showDialog<bool>(
-                            context: context,
-                            builder: (ctx) => AlertDialog(
-                              title: const Text("Снять сигнал SOS?"),
-                              content: const Text("Снимайте только если помощь действительно не нужна. Штаб получит сообщение «SOS снят»."),
-                              actions: [
-                                TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text("Оставить SOS")),
-                                ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text("СНЯТЬ SOS")),
-                              ],
-                            ),
-                          );
-                          if (ok == true && teamId != null) await state.clearSos(teamId!);
-                        },
-                        child: const Text("✓ снять", style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                      ),
-                    ]),
-                  ),
-                );
-              }
-              return Align(
-                alignment: Alignment.centerRight,
-                child: SizedBox(
-                  width: 148,
-                  child: _HoldToSosButton(
-                    compact: true,
-                enabled: teamId != null,
-                onHeld: () async {
-                  if (teamId == null) return;
-                  double lat = state.riderLastLat ??
-                      state.teamPosition(
-                              state.teams.firstWhere((t) => t.id == teamId))
-                          .latitude;
-                  double lng = state.riderLastLng ??
-                      state.teamPosition(
-                              state.teams.firstWhere((t) => t.id == teamId))
-                          .longitude;
-                  if (state.riderLastLat == null) {
-                    try {
-                      final pos = await _quickPos();
-                      lat = pos.$1;
-                      lng = pos.$2;
-                    } catch (_) {}
-                  }
-                  await state.sendSos(teamId: teamId!, lat: lat, lng: lng);
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                        backgroundColor: Colors.red,
-                        content: Text("🆘 Сигнал SOS отправлен!")));
-                  }
-                },
-                  ),
-                ),
-              );
-            }),
-            const SizedBox(height: 10),
             OutlinedButton.icon(
               onPressed: teamId == null ? null : () => _addComment(context, state),
               icon: const Icon(Icons.comment_outlined),
@@ -413,6 +338,154 @@ class _RiderScreenState extends State<RiderScreen> {
           ],
         );
       },
+    );
+  }
+
+  Widget _buildSosControl(BuildContext context, AppState state) {
+    final selectedTeam = state.teams.where((team) => team.id == teamId).toList();
+    final sosOn = selectedTeam.isNotEmpty && selectedTeam.first.status.contains('SOS');
+    if (sosOn) {
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: Colors.red.shade50,
+          border: Border.all(color: Colors.red.shade500, width: 2),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          children: [
+            Icon(Icons.sos, color: Colors.red.shade800, size: 26),
+            const SizedBox(width: 10),
+            const Expanded(
+              child: Text('SOS ПОДАН • штаб уведомлён',
+                  style: TextStyle(fontWeight: FontWeight.w900, color: Colors.red)),
+            ),
+            TextButton(
+              style: TextButton.styleFrom(foregroundColor: Colors.red.shade900),
+              onPressed: () async {
+                final ok = await showDialog<bool>(
+                  context: context,
+                  builder: (dialogContext) => AlertDialog(
+                    title: const Text('Снять сигнал SOS?'),
+                    content: const Text('Снимайте SOS только если помощь больше не нужна. Штаб получит сообщение.'),
+                    actions: [
+                      TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Оставить')),
+                      ElevatedButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('СНЯТЬ SOS')),
+                    ],
+                  ),
+                );
+                if (ok == true && teamId != null) await state.clearSos(teamId!);
+              },
+              child: const Text('Снять'),
+            ),
+          ],
+        ),
+      );
+    }
+    return SizedBox(
+      width: double.infinity,
+      child: _HoldToSosButton(
+        compact: false,
+        enabled: teamId != null,
+        onHeld: () async {
+          if (teamId == null || selectedTeam.isEmpty) return;
+          double lat = state.riderLastLat ?? state.teamPosition(selectedTeam.first).latitude;
+          double lng = state.riderLastLng ?? state.teamPosition(selectedTeam.first).longitude;
+          if (state.riderLastLat == null) {
+            try {
+              final pos = await _quickPos();
+              lat = pos.$1;
+              lng = pos.$2;
+            } catch (_) {}
+          }
+          await state.sendSos(teamId: teamId!, lat: lat, lng: lng);
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+              backgroundColor: Colors.red,
+              content: Text('🆘 Сигнал SOS отправлен!'),
+            ));
+          }
+        },
+      ),
+    );
+  }
+
+  Widget _buildStaffNotices(BuildContext context, AppState state) {
+    if (teamId == null) return const SizedBox.shrink();
+    final notices = state.noticesForTeam(teamId!);
+    if (notices.isEmpty) return const SizedBox.shrink();
+    final pendingUrgent = notices.where((notice) =>
+        notice.urgent && !state.noticeAcknowledged(notice.id, teamId!)).toList();
+    final allUrgent = notices.where((notice) => notice.urgent).toList();
+    final regular = notices.where((notice) => !notice.urgent).toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final notice in pendingUrgent)
+          Card(
+            color: Colors.red.shade50,
+            shape: RoundedRectangleBorder(
+                side: BorderSide(color: Colors.red.shade400, width: 2),
+                borderRadius: BorderRadius.circular(12)),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [
+                    Icon(Icons.notification_important, color: Colors.red.shade800),
+                    const SizedBox(width: 8),
+                    Expanded(child: Text('СРОЧНОЕ СООБЩЕНИЕ ШТАБА • ${notice.timeLabel}',
+                        style: TextStyle(fontWeight: FontWeight.w900, color: Colors.red.shade900))),
+                  ]),
+                  const SizedBox(height: 8),
+                  Text(notice.text, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(backgroundColor: Colors.red.shade800, foregroundColor: Colors.white),
+                      onPressed: () async {
+                        final ok = await state.acknowledgeStaffNotice(
+                            messageId: notice.id, teamId: teamId!);
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                            content: Text(ok ? 'Штаб получил подтверждение.' : 'Не удалось отправить подтверждение.')));
+                      },
+                      icon: const Icon(Icons.done_all),
+                      label: const Text('ПРИНЯЛ • ПОДТВЕРДИТЬ'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        if (allUrgent.where((notice) =>
+                state.noticeAcknowledged(notice.id, teamId!)).isNotEmpty || regular.isNotEmpty)
+          Card(
+            child: ExpansionTile(
+              leading: const Icon(Icons.campaign_outlined),
+              title: Text('Сообщения штаба (${notices.length})'),
+              children: [
+                for (final notice in notices.take(20))
+                  ListTile(
+                    dense: true,
+                    leading: Icon(
+                      notice.urgent ? Icons.priority_high : Icons.info_outline,
+                      color: notice.urgent ? Colors.deepOrange : Colors.blueGrey,
+                    ),
+                    title: Text(notice.urgent ? 'СРОЧНО • ${notice.timeLabel}' : notice.timeLabel),
+                    subtitle: Text(notice.text),
+                    trailing: notice.urgent
+                        ? Icon(state.noticeAcknowledged(notice.id, teamId!) ? Icons.check_circle : Icons.mark_email_unread,
+                            color: state.noticeAcknowledged(notice.id, teamId!) ? Colors.green : Colors.red)
+                        : null,
+                  ),
+              ],
+            ),
+          ),
+      ],
     );
   }
 

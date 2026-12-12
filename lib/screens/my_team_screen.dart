@@ -77,7 +77,7 @@ class _MyTeamScreenState extends State<MyTeamScreen> {
                             fontSize: 22,
                             fontWeight: FontWeight.bold)),
                     const SizedBox(height: 4),
-                    Text(team.status,
+                    Text(state.statusLabel(team),
                         style: const TextStyle(color: Colors.white70)),
                     const SizedBox(height: 10),
                     Text("$km из ${total.toStringAsFixed(0)} км",

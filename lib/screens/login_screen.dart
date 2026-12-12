@@ -40,7 +40,8 @@ class _LoginScreenState extends State<LoginScreen> {
       });
       return;
     }
-    widget.state.markLoggedIn();
+    await widget.state.markLoggedIn(remember: widget.state.rememberLogin);
+    if (!mounted) return;
     setState(() => busy = false);
   }
 
@@ -192,6 +193,22 @@ class _LoginScreenState extends State<LoginScreen> {
                         ),
                         onSubmitted: (_) => _enter(),
                       ),
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      value: widget.state.rememberLogin,
+                      activeColor: Colors.white,
+                      checkColor: const Color(0xFF0B2A4A),
+                      onChanged: busy
+                          ? null
+                          : (value) => setState(() =>
+                              widget.state.rememberLogin = value ?? false),
+                      title: const Text('Запомнить вход на этом устройстве',
+                          style: TextStyle(color: Colors.white, fontSize: 13)),
+                      subtitle: const Text(
+                          'Пароль/PIN не сохраняется. Сохраняется только сеанс и роль.',
+                          style: TextStyle(color: Colors.white60, fontSize: 11)),
+                    ),
                     if (error != null) ...[
                       const SizedBox(height: 10),
                       Container(

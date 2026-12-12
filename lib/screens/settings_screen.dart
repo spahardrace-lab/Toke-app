@@ -352,7 +352,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   title: Text(t.title,
                       style: const TextStyle(fontWeight: FontWeight.bold)),
                   subtitle: Text(
-                      "код: ${t.id}\n${state.kmFor(t)} км • ${t.status}"),
+                      "код: ${t.id}\n${state.kmFor(t)} км • ${state.statusLabel(t)}"),
                   isThreeLine: true,
                   trailing: const Icon(Icons.edit),
                   onTap: () => showTeamEditor(context, state, t.id),
