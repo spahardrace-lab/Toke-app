@@ -1,0 +1,6 @@
+Offline map layer for TOKE, generated from OpenStreetMap raw data.
+© OpenStreetMap contributors. Data available under the Open Database License (ODbL) 1.0.
+Source: https://www.openstreetmap.org/copyright
+This is a custom rendering from raw OSM data; no rendered tiles were bulk-downloaded.
+Coverage: route corridor around TOKE checkpoints, zoom levels 7–13.
+Rendered features: roads, water, rivers, forest/land cover, populated places.

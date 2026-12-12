@@ -1,0 +1,534 @@
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../config.dart';
+import '../state/app_state.dart';
+
+class RiderScreen extends StatefulWidget {
+  final AppState state;
+  const RiderScreen({super.key, required this.state});
+
+  @override
+  State<RiderScreen> createState() => _RiderScreenState();
+}
+
+class _RiderScreenState extends State<RiderScreen> {
+  final imeiCtrl = TextEditingController();
+  String? teamId;
+  int memberIndex = 0;
+  String? message;
+
+  @override
+  void initState() {
+    super.initState();
+    teamId = widget.state.teams.isNotEmpty ? widget.state.teams.first.id : null;
+    _loadSaved();
+  }
+
+  Future<void> _loadSaved() async {
+    final prefs = await SharedPreferences.getInstance();
+    final savedMember = prefs.getInt('toke_rider_member') ?? 0;
+    final savedImei = prefs.getString('toke_rider_imei_$savedMember') ??
+        (savedMember == 0 ? prefs.getString('toke_rider_imei') : null);
+    final savedTeam = prefs.getString('toke_rider_team');
+    if (savedImei != null) imeiCtrl.text = savedImei;
+    final selectedMember = savedMember == 1 ? 1 : 0;
+    final preferredTeam = savedTeam ?? widget.state.myTeamId;
+    final selectedTeam = preferredTeam != null &&
+            widget.state.teams.any((t) => t.id == preferredTeam)
+        ? preferredTeam
+        : teamId;
+    if (mounted) {
+      setState(() {
+        teamId = selectedTeam;
+        memberIndex = selectedMember;
+      });
+    }
+    if (selectedTeam != null) {
+      await widget.state.setMyTeam(selectedTeam);
+      await widget.state.loadRiderOdometer(
+          teamId: selectedTeam, memberIndex: selectedMember);
+    }
+  }
+
+  Future<void> _saveSettings() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('toke_rider_imei', imeiCtrl.text.trim());
+    await prefs.setString('toke_rider_imei_$memberIndex', imeiCtrl.text.trim());
+    await prefs.setInt('toke_rider_member', memberIndex);
+    if (teamId != null) await prefs.setString('toke_rider_team', teamId!);
+  }
+
+  Future<void> _addComment(BuildContext context, AppState state) async {
+    final id = teamId;
+    if (id == null) return;
+    final controller = TextEditingController();
+    final text = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text("Сообщение штабу"),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          maxLines: 4,
+          maxLength: 300,
+          decoration: const InputDecoration(
+            hintText: "Напишите комментарий",
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text("Отмена"),
+          ),
+          ElevatedButton.icon(
+            onPressed: () => Navigator.pop(dialogContext, controller.text),
+            icon: const Icon(Icons.send),
+            label: const Text("Отправить"),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (text == null || text.trim().isEmpty || !mounted) return;
+    await state.sendRiderComment(
+      teamId: id,
+      memberIndex: memberIndex,
+      comment: text,
+    );
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text("Комментарий отправлен штабу (без сети сохранён в очереди)."),
+      ));
+    }
+  }
+
+  @override
+  void dispose() {
+    imeiCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = widget.state;
+    return AnimatedBuilder(
+      animation: state,
+      builder: (_, __) {
+        final tracking = state.riderTracking;
+        final team = state.teams.where((t) => t.id == teamId).toList();
+        return ListView(
+          padding: const EdgeInsets.all(14),
+          children: [
+            Row(
+              children: [
+                const Expanded(
+                  child: Text("Режим гонщика (GPS-трекер)",
+                      style: TextStyle(
+                          fontSize: 19, fontWeight: FontWeight.bold)),
+                ),
+                Chip(
+                  avatar: Icon(
+                    AppConfig.isOnlineEnabled
+                        ? Icons.cloud_done
+                        : Icons.cloud_off,
+                    size: 16,
+                  ),
+                  label: Text("Очередь: ${state.pendingQueue.length}"),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Card(
+              child: ExpansionTile(
+                initiallyExpanded: false,
+                leading: const Icon(Icons.phone_android),
+                title: const Text("Настройка этого телефона"),
+                subtitle: Text(team.isEmpty
+                    ? "Выберите команду и участника"
+                    : "${team.first.title} • участник ${memberIndex + 1}"),
+                childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+                children: [
+                  DropdownButtonFormField<String>(
+                    value: teamId,
+                    decoration: const InputDecoration(
+                        labelText: "Ваша команда", border: OutlineInputBorder()),
+                    items: state.teams
+                        .map((t) => DropdownMenuItem(value: t.id, child: Text(t.title)))
+                        .toList(),
+                    onChanged: tracking ? null : (v) async {
+                      if (v == null) return;
+                      setState(() => teamId = v);
+                      await state.setMyTeam(v);
+                      await _saveSettings();
+                      await state.loadRiderOdometer(teamId: v, memberIndex: memberIndex);
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<int>(
+                    value: memberIndex,
+                    decoration: const InputDecoration(
+                        labelText: "Участник на этом телефоне",
+                        border: OutlineInputBorder()),
+                    items: const [
+                      DropdownMenuItem(value: 0, child: Text("Участник 1")),
+                      DropdownMenuItem(value: 1, child: Text("Участник 2")),
+                    ],
+                    onChanged: tracking ? null : (v) async {
+                      if (v == null) return;
+                      final prefs = await SharedPreferences.getInstance();
+                      await prefs.setString('toke_rider_imei_$memberIndex', imeiCtrl.text.trim());
+                      setState(() {
+                        memberIndex = v;
+                        imeiCtrl.text = prefs.getString('toke_rider_imei_$v') ?? '';
+                      });
+                      await _saveSettings();
+                      if (teamId != null) {
+                        await state.loadRiderOdometer(teamId: teamId!, memberIndex: v);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: imeiCtrl,
+                    enabled: !tracking,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: "IMEI или ID устройства",
+                      hintText: "Например: 861234567890123",
+                      border: OutlineInputBorder(),
+                    ),
+                    onChanged: (_) => _saveSettings(),
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.only(top: 7),
+                    child: Text(
+                      "Для второго участника выберите его номер и укажите ID его телефона. GPS-точки участников учитываются отдельно.",
+                      style: TextStyle(fontSize: 12, color: Colors.black54),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: tracking ? Colors.red : const Color(0xFF0E4A7A),
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+              ),
+              onPressed: () async {
+                if (tracking) {
+                  state.stopRiderTracking();
+                  setState(() => message =
+                      "Трекер остановлен (точек: ${state.riderPoints})");
+                  return;
+                }
+                if (teamId == null) return;
+                final err = await state.startRiderTracking(
+                    teamId: teamId!, imei: imeiCtrl.text.trim(), memberIndex: memberIndex);
+                setState(() => message = err);
+              },
+              icon: Icon(tracking ? Icons.stop : Icons.play_arrow),
+              label: Text(
+                  tracking ? "Остановить трекер" : "Запустить GPS-трекер"),
+            ),
+            const SizedBox(height: 8),
+            Card(
+              child: ListTile(
+                leading: const CircleAvatar(
+                  backgroundColor: Color(0xFFE5F2FA),
+                  child: Icon(Icons.route, color: Color(0xFF0E4A7A)),
+                ),
+                title: const Text("Пройдено по GPS",
+                    style: TextStyle(fontWeight: FontWeight.w600)),
+                subtitle: const Text("Накоплено с первого запуска трекера; сохраняется после остановки и перезапуска"),
+                trailing: Text(
+                  "${state.riderDistanceKm.toStringAsFixed(2)} км",
+                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.blue.shade50,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: Colors.blue.shade200),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: const [
+                  Text("Можно убрать телефон в карман",
+                      style: TextStyle(fontWeight: FontWeight.bold)),
+                  SizedBox(height: 6),
+                  Text(
+                    "Трекер работает как фоновая служба: экран гаснет, "
+                    "приложение не засыпает и не выгружается.\n"
+                    "В шторке висит уведомление «TOKE • трекер включён» — "
+                    "это нормально, его не надо закрывать.\n"
+                    "Если телефон всё же перезагрузится — трекер включится сам.",
+                    style: TextStyle(fontSize: 12.5),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: tracking ? Colors.green.shade50 : Colors.grey.shade100,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                    color: tracking ? Colors.green : Colors.grey.shade300),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    tracking
+                        ? "Трекер работает • точек отправлено: ${state.riderPoints}"
+                        : "Трекер остановлен",
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  if (state.riderLastLat != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                          "Последняя точка: ${state.riderLastLat!.toStringAsFixed(5)}, "
+                          "${state.riderLastLng!.toStringAsFixed(5)}",
+                          style: const TextStyle(fontSize: 12)),
+                    ),
+                  if (message != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(message!,
+                          style: const TextStyle(
+                              fontSize: 12, color: Colors.red)),
+                    ),
+                  if (team.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text("Команда: ${team.first.title}",
+                          style: const TextStyle(fontSize: 12)),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+
+            // ─── SOS: подача и снятие ───
+            // Кнопка серая и невзрачная, пока беды нет: нажать случайно
+            // в перчатках на воде слишком легко. Подача — через «держать»:
+            // нужно удерживать 2 секунды, случайным касанием не сработает.
+            Builder(builder: (context) {
+              final team = state.teams.where((t) => t.id == teamId).toList();
+              final sosOn = team.isNotEmpty && team.first.status.contains('SOS');
+              if (sosOn) {
+                return Align(
+                  alignment: Alignment.centerRight,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: Colors.red.shade50,
+                      border: Border.all(color: Colors.red.shade300),
+                      borderRadius: BorderRadius.circular(22),
+                    ),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(Icons.sos, size: 16, color: Colors.red.shade800),
+                      const SizedBox(width: 5),
+                      Text("SOS ПОДАН", style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.red.shade800)),
+                      const SizedBox(width: 6),
+                      TextButton(
+                        style: TextButton.styleFrom(minimumSize: Size.zero, padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5), tapTargetSize: MaterialTapTargetSize.shrinkWrap, foregroundColor: Colors.red.shade800),
+                        onPressed: () async {
+                          final ok = await showDialog<bool>(
+                            context: context,
+                            builder: (ctx) => AlertDialog(
+                              title: const Text("Снять сигнал SOS?"),
+                              content: const Text("Снимайте только если помощь действительно не нужна. Штаб получит сообщение «SOS снят»."),
+                              actions: [
+                                TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text("Оставить SOS")),
+                                ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text("СНЯТЬ SOS")),
+                              ],
+                            ),
+                          );
+                          if (ok == true && teamId != null) await state.clearSos(teamId!);
+                        },
+                        child: const Text("✓ снять", style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                      ),
+                    ]),
+                  ),
+                );
+              }
+              return Align(
+                alignment: Alignment.centerRight,
+                child: SizedBox(
+                  width: 148,
+                  child: _HoldToSosButton(
+                    compact: true,
+                enabled: teamId != null,
+                onHeld: () async {
+                  if (teamId == null) return;
+                  double lat = state.riderLastLat ??
+                      state.teamPosition(
+                              state.teams.firstWhere((t) => t.id == teamId))
+                          .latitude;
+                  double lng = state.riderLastLng ??
+                      state.teamPosition(
+                              state.teams.firstWhere((t) => t.id == teamId))
+                          .longitude;
+                  if (state.riderLastLat == null) {
+                    try {
+                      final pos = await _quickPos();
+                      lat = pos.$1;
+                      lng = pos.$2;
+                    } catch (_) {}
+                  }
+                  await state.sendSos(teamId: teamId!, lat: lat, lng: lng);
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                        backgroundColor: Colors.red,
+                        content: Text("🆘 Сигнал SOS отправлен!")));
+                  }
+                },
+                  ),
+                ),
+              );
+            }),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              onPressed: teamId == null ? null : () => _addComment(context, state),
+              icon: const Icon(Icons.comment_outlined),
+              label: const Text("Добавить комментарий штабу"),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              "После нажатия «Запустить» GPS работает и с погашенным экраном. "
+              "При перезапуске трекер возобновится автоматически. Точки и сообщения "
+              "без сети сохраняются в очереди и отправятся при появлении связи.",
+              style: TextStyle(fontSize: 12, color: Colors.black54),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Future<(double, double)> _quickPos() async {
+    // Локальный запрос позиции без запуска трекера
+    final s = widget.state;
+    final p = s.teamPosition(s.teams.firstWhere((t) => t.id == teamId));
+    return (p.latitude, p.longitude);
+  }
+}
+
+
+/// Кнопка SOS, которую нужно УДЕРЖИВАТЬ 2 секунды.
+/// Случайное касание в перчатке не отправит ложный сигнал.
+class _HoldToSosButton extends StatefulWidget {
+  final bool enabled;
+  final bool compact;
+  final Future<void> Function() onHeld;
+  const _HoldToSosButton({required this.enabled, required this.onHeld, this.compact = false});
+
+  @override
+  State<_HoldToSosButton> createState() => _HoldToSosButtonState();
+}
+
+class _HoldToSosButtonState extends State<_HoldToSosButton>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+      vsync: this, duration: const Duration(milliseconds: 2000));
+  bool _done = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // слушатель ставим один раз: иначе каждая попытка добавляла новый
+    _c.addStatusListener(_onStatus);
+  }
+
+  Future<void> _onStatus(AnimationStatus st) async {
+    if (st != AnimationStatus.completed || _done) return;
+    _done = true;
+    await widget.onHeld();
+    if (mounted) {
+      _done = false;
+      _c.reset();
+    }
+  }
+
+  @override
+  void dispose() {
+    _c.removeStatusListener(_onStatus);
+    _c.dispose();
+    super.dispose();
+  }
+
+  void _start() {
+    if (!widget.enabled || _done) return;
+    _c.forward(from: 0);
+  }
+
+  void _cancel() {
+    if (_done) return;
+    _c.reset();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTapDown: (_) => _start(),
+      onTapUp: (_) => _cancel(),
+      onTapCancel: _cancel,
+      child: AnimatedBuilder(
+        animation: _c,
+        builder: (_, __) {
+          final p = _c.value;
+          return Container(
+            height: widget.compact ? 38 : 56,
+            decoration: BoxDecoration(
+              color: Color.lerp(
+                  Colors.red.shade300, Colors.red.shade900, p),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Stack(
+              children: [
+                // заполнение по мере удержания
+                FractionallySizedBox(
+                  widthFactor: p,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: Colors.white.withOpacity(0.22),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                ),
+                Center(
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.sos, color: Colors.white, size: widget.compact ? 16 : 20),
+                      SizedBox(width: widget.compact ? 4 : 8),
+                      Text(
+                        p > 0
+                            ? "ДЕРЖИТЕ… ${(2 - 2 * p).toStringAsFixed(1)} с"
+                            : widget.compact ? "SOS • держать 2 с" : "SOS • удерживать 2 секунды",
+                        style: TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.bold,
+                            fontSize: widget.compact ? 11 : 14),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
