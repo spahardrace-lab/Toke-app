@@ -1,0 +1,20 @@
+TOKE 1.9.9+37 — ПОЛНЫЙ ПРОВЕРЕННЫЙ ИСХОДНЫЙ ПРОЕКТ
+
+Проверено перед упаковкой:
+- pubspec.yaml: version 1.9.9+37
+- все обязательные проверки версии +37 в workflow проходят по исходникам
+- lib/screens/results_print_screen.dart присутствует
+- assets/offline_map + assets/offline_topography содержат 10 187 PNG-тайлов
+- .github/workflows/build-apk.yml включает перенаправление Maven Central для Gradle buildscript Flutter-плагинов, в том числе geolocator_android
+
+Как положить в GitHub Desktop:
+1. Распакуйте ZIP во временную папку.
+2. Откройте локальный репозиторий TOKE через GitHub Desktop → Repository → Show in Explorer.
+3. Скопируйте СОДЕРЖИМОЕ распакованного ZIP в корень репозитория — туда, где уже лежат .git и .github. Не копируйте внешнюю папку целиком. Для одинаковых папок выберите объединение, для файлов — заменить.
+4. Не удаляйте .git. Файл workflow должен быть именно .github/workflows/build-apk.yml.
+5. Перед Commit проверьте: pubspec.yaml показывает 1.9.9+37; есть lib/screens/results_print_screen.dart; папки assets/offline_map и assets/offline_topography на месте.
+6. Commit → Push origin → GitHub Actions → Build TOKE APK.
+
+Корневые build-apk.yml и models.dart не являются workflow/моделями приложения; рабочие пути — .github/workflows/build-apk.yml и lib/models/models.dart.
+
+Архив содержит исходники, не APK. APK появится только после успешной сборки Actions.

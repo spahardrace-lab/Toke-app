@@ -80,7 +80,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                     const SizedBox(height: 6),
                     Text(
                         "${state.nowLabel} • команд на дистанции: "
-                        "${stats.where((s) => !s.status.startsWith('Финиш')).length}"
+                        "${state.teams.where((t) => !t.status.startsWith('Финиш') && !state.isWithdrawn(t)).length}"
                         " из ${stats.length}",
                         style: const TextStyle(color: Colors.white70, fontSize: 12.5)),
                     if (alerts.isNotEmpty) ...[
@@ -441,7 +441,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         const SizedBox(width: 9),
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(team.title, style: const TextStyle(fontWeight: FontWeight.w700)),
-          Text('$categoryLabel • ${team.status}', style: const TextStyle(fontSize: 10.5, color: Colors.black54), maxLines: 1, overflow: TextOverflow.ellipsis),
+          Text('$categoryLabel • ${state.statusLabel(team)}', style: const TextStyle(fontSize: 10.5, color: Colors.black54), maxLines: 1, overflow: TextOverflow.ellipsis),
         ])),
         const SizedBox(width: 5),
         Text('${state.kmFor(team).toStringAsFixed(0)} км', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),

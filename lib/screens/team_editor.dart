@@ -29,9 +29,98 @@ Future<void> showTeamSheet(BuildContext context, AppState state, String teamId) 
                   style: const TextStyle(color: Colors.black54, fontSize: 12)),
               const SizedBox(height: 4),
               Text(
-                  "${state.kmFor(t)} км • ${t.status} • "
+                  "${state.kmFor(t)} км • ${state.statusLabel(t)} • "
                   "ночёвок: ${t.nights.length}",
                   style: const TextStyle(color: Colors.black54)),
+              if (state.canEdit && !t.status.startsWith('Финиш')) ...[
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.deepOrange.shade800,
+                    side: BorderSide(color: Colors.deepOrange.shade300),
+                  ),
+                  onPressed: t.withdrawalCpId != null
+                      ? null
+                      : () async {
+                          final cp = state.lastTakenCheckpointFor(t);
+                          if (cp == null) return;
+                          final confirmed = await showDialog<bool>(
+                            context: ctx,
+                            barrierDismissible: false,
+                            builder: (dialogContext) => AlertDialog(
+                              title: const Text('Зафиксировать сход?'),
+                              content: Text(
+                                '${t.title} • последний отмеченный приход: '
+                                '${cp.shortName.isNotEmpty ? cp.shortName : cp.name} '
+                                '(${cp.km} км). Результат будет сохранён по этому КП.',
+                              ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.pop(dialogContext, false),
+                                  child: const Text('Отмена'),
+                                ),
+                                ElevatedButton.icon(
+                                  onPressed: () => Navigator.pop(dialogContext, true),
+                                  icon: const Icon(Icons.flag_circle_outlined),
+                                  label: const Text('Сход'),
+                                ),
+                              ],
+                            ),
+                          );
+                          if (confirmed != true || !ctx.mounted) return;
+                          final saved = await state.markTeamWithdrawal(t.id);
+                          if (!ctx.mounted) return;
+                          setSt(() {});
+                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                            content: Text(saved
+                                ? 'Сход записан: ${state.statusLabel(t)}'
+                                : 'Не удалось записать сход.'),
+                          ));
+                        },
+                  icon: const Icon(Icons.flag_circle_outlined),
+                  label: Text(t.withdrawalCpId == null
+                      ? 'Сход • по последнему отмеченному КП'
+                      : state.statusLabel(t)),
+                ),
+                if (state.raceStarted && !state.teamHasStarted(t.id) &&
+                    t.withdrawalCpId == null && state.startWindowOpen) ...[
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      final cp = state.startCheckpoint;
+                      if (cp == null) return;
+                      final confirmed = await showDialog<bool>(
+                        context: ctx,
+                        barrierDismissible: false,
+                        builder: (dialogContext) => AlertDialog(
+                          title: const Text('Отметить старт команды?'),
+                          content: Text('${t.title} фактически выходит с ${cp.name}. Общий старт: ${state.raceStartLabel} МСК.'),
+                          actions: [
+                            TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Отмена')),
+                            ElevatedButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Стартовала')),
+                          ],
+                        ),
+                      );
+                      if (confirmed != true || !ctx.mounted) return;
+                      final saved = await state.markTeamStarted(t.id);
+                      if (!ctx.mounted) return;
+                      setSt(() {});
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                        content: Text(saved ? 'Старт команды записан.' : 'Окно старта закрыто или команда уже получила сход.'),
+                      ));
+                    },
+                    icon: const Icon(Icons.play_arrow),
+                    label: const Text('Отметить старт команды'),
+                  ),
+                ],
+                if (state.teamHasStarted(t.id))
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text('Старт: ${state.teamStartLabel(t.id)} МСК',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(fontSize: 12, color: Colors.green)),
+                  ),
+              ],
               const SizedBox(height: 14),
               Slider(
                 min: 0,

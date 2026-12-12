@@ -64,7 +64,10 @@ class Team {
   /// но по ней считается отдельный протокол (женские, смешанные, мужские).
   String cat;
   double progress; // позиция на маршруте, 0 = старт
-  String status; // На дистанции / Финиш / SOS
+  String status; // На дистанции / Финиш / SOS / Сход
+  /// Последний КП, сохранённый при сходе; обновляется при последующих новых приходах.
+  int? withdrawalCpId;
+  String? withdrawalTime;
   final List<Visit> visits;
   final List<NightStop> nights;
 
@@ -77,6 +80,8 @@ class Team {
     this.status = "На дистанции",
     this.startNumber = 0,
     this.cat = 'mix',
+    this.withdrawalCpId,
+    this.withdrawalTime,
     List<Visit>? visits,
     List<NightStop>? nights,
   })  : visits = visits ?? [],

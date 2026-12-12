@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:geolocator_android/geolocator_android.dart';
 import 'package:http/http.dart' as http;
@@ -28,9 +29,43 @@ class DailyTrackExport {
   });
 }
 
+class StaffNotice {
+  final String id;
+  final String teamId;
+  final String text;
+  final String timeLabel;
+  final bool urgent;
+
+  const StaffNotice({
+    required this.id,
+    required this.teamId,
+    required this.text,
+    required this.timeLabel,
+    required this.urgent,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'team_id': teamId,
+        'text': text,
+        'time_label': timeLabel,
+        'urgent': urgent,
+      };
+
+  factory StaffNotice.fromJson(Map<String, dynamic> row) => StaffNotice(
+        id: (row['id'] ?? '').toString(),
+        teamId: (row['team_id'] ?? '').toString(),
+        text: (row['text'] ?? '').toString(),
+        timeLabel: (row['time_label'] ?? '').toString(),
+        urgent: row['urgent'] == true,
+      );
+}
+
 /// Тип записи так, как она лежит в Supabase (таблица `events`).
 ///   0 — приход на КП, 1 — уход с КП, 2 — ночёвка, 3 — 🆘 SOS,
-///   4 — SOS СНЯТ, 5 — GPS-точка, 6 — комментарий гонщика штабу
+///   4 — SOS СНЯТ, 5 — GPS-точка, 6 — комментарий гонщика штабу, 7 — сход,
+///   8 — единый старт гонки, 9 — команда стартовала с КП1,
+///   10 — сообщение штаба, 11 — подтверждение срочного сообщения гонщиком
 class JudgeEvent {
   final int? id;
   final String teamId;
@@ -82,7 +117,17 @@ class JudgeEvent {
                       ? 'SOS снят'
                       : kind == 6
                           ? 'комментарий'
-                          : 'точка трека';
+                          : kind == 7
+                              ? 'сход'
+                              : kind == 8
+                                  ? 'общий старт'
+                                  : kind == 9
+                                      ? 'старт команды'
+                                      : kind == 10
+                                          ? 'сообщение штаба'
+                                          : kind == 11
+                                              ? 'сообщение принято'
+                                              : 'точка трека';
 }
 
 /// Роль устройства: у каждой роли свой набор экранов и данных.
@@ -134,6 +179,9 @@ class AppState extends ChangeNotifier {
 
   /// Последние записи, пришедшие из облака (для вкладки «Связь»)
   List<JudgeEvent> incomingEvents = [];
+  final List<StaffNotice> staffNotices = [];
+  final Map<String, Set<String>> noticeAckTeams = {};
+  final Set<String> _soundedSosKeys = {};
   DateTime? lastIncomingAt;
   int remoteTeamsCount = 0;
   int remoteCpsCount = 0;
@@ -200,9 +248,17 @@ class AppState extends ChangeNotifier {
   /// Курсор по id: забираем из базы только записи новее этого номера.
   int _tracksCursor = 0;
   int _eventsCursor = 0;
+  int? _sosAlertBaselineId;
   DateTime? _dirsFetchedAt;
   Timer? _liveTimer;
   Timer? _queueTimer;
+  Timer? _raceWindowTimer;
+
+  static const Duration startWindow = Duration(minutes: 30);
+  DateTime? raceStartAt;
+  final Map<String, DateTime> teamStartTimes = {};
+  final Map<String, JudgeEvent> _pendingWithdrawals = {};
+  bool _closingStartWindow = false;
 
   /// Активные таймеры на КП: ключ "cpId_teamId" -> время прихода
   Map<String, DateTime> activeCpTimers = {};
@@ -234,7 +290,10 @@ class AppState extends ChangeNotifier {
 
   AppState() {
     _loadLocal();
-    _resumeLater();
+      _resumeLater();
+    _raceWindowTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+      _checkStartWindow();
+    });
     if (AppConfig.isOnlineEnabled) {
       pullFromCloud();
       // 60 секунд — компромисс: свежесть треков и трафик.
@@ -270,6 +329,30 @@ class AppState extends ChangeNotifier {
         (layer) => layer.name == savedLayer,
         orElse: () => MapLayerType.offlineRoads,
       );
+      final savedEventCursor = prefs.getInt('toke_events_cursor');
+      if (savedEventCursor != null && savedEventCursor > _eventsCursor) {
+        _eventsCursor = savedEventCursor;
+      }
+      final savedSosBaseline = prefs.getInt('toke_sos_alert_baseline_id');
+      if (savedSosBaseline != null) {
+        _sosAlertBaselineId = savedSosBaseline;
+      } else if (savedEventCursor != null) {
+        _sosAlertBaselineId = savedEventCursor;
+      }
+
+      final savedRaceStart = prefs.getString('toke_race_start_at');
+      if (savedRaceStart != null) {
+        final parsed = DateTime.tryParse(savedRaceStart)?.toUtc();
+        if (parsed != null && (raceStartAt == null || parsed.isBefore(raceStartAt!))) {
+          raceStartAt = parsed;
+        }
+      }
+      final rawTeamStarts = prefs.getString('toke_team_start_times');
+      if (rawTeamStarts != null) {
+        final decoded = jsonDecode(rawTeamStarts) as Map<String, dynamic>;
+        teamStartTimes.addAll(decoded.map((id, value) => MapEntry(
+            id, DateTime.tryParse(value.toString())?.toUtc() ?? DateTime.now().toUtc())));
+      }
 
       final rawQueue = prefs.getString('toke_pending_queue');
       if (rawQueue != null) {
@@ -294,9 +377,37 @@ class AppState extends ChangeNotifier {
       if (rawLog != null) {
         logEntries = List<String>.from(jsonDecode(rawLog));
       }
+      final rawNotices = prefs.getString('toke_staff_notices');
+      if (rawNotices != null) {
+        staffNotices
+          ..clear()
+          ..addAll((jsonDecode(rawNotices) as List)
+              .cast<Map<String, dynamic>>()
+              .map(StaffNotice.fromJson));
+      }
+      final rawNoticeAcks = prefs.getString('toke_notice_acks');
+      if (rawNoticeAcks != null) {
+        final decodedAcks = jsonDecode(rawNoticeAcks) as Map<String, dynamic>;
+        noticeAckTeams.addAll(decodedAcks.map((id, value) => MapEntry(
+            id, Set<String>.from((value as List).map((teamId) => teamId.toString())))));
+      }
+      final rawSosAlerts = prefs.getString('toke_sounded_sos_keys');
+      if (rawSosAlerts != null) {
+        _soundedSosKeys.addAll(List<String>.from(jsonDecode(rawSosAlerts)));
+      }
       final roleRaw = prefs.getString('toke_role_v1');
       role = AppRole.values.firstWhere((r) => r.name == roleRaw,
           orElse: () => AppRole.judge);
+      rememberLogin = prefs.getBool('toke_remember_login') ?? (roleRaw == null);
+      if (rememberLogin && roleRaw != null) {
+        _loggedIn = true;
+        if (role == AppRole.staff || role == AppRole.judge) {
+          judgeUnlocked = true;
+          judgeCpId = role == AppRole.judge
+              ? prefs.getInt('toke_judge_cp_id')
+              : null;
+        }
+      }
       myTeamId = prefs.getString('toke_my_team');
       final mode = prefs.getString('toke_mode_v3');
       liveMode = mode != 'demo';
@@ -307,8 +418,11 @@ class AppState extends ChangeNotifier {
         ];
       }
 
+      _restorePendingWithdrawals();
+      _restoreTeamStartMarks();
       notifyListeners();
       if (AppConfig.isOnlineEnabled && pendingQueue.isNotEmpty) syncPending();
+      _checkStartWindow();
     } catch (_) {}
   }
 
@@ -320,10 +434,25 @@ class AppState extends ChangeNotifier {
           'toke_pending_queue',
           jsonEncode(List<Map<String, dynamic>>.from(pendingQueue)));
       await prefs.setString(
-          'toke_teams_v2', jsonEncode(teams.map(_teamToRow).toList()));
+          'toke_teams_v2', jsonEncode(teams.map(_teamLocalToRow).toList()));
       await prefs.setString(
           'toke_cps_v2', jsonEncode(checkpoints.map(_cpToRow).toList()));
       await prefs.setString('toke_log_v2', jsonEncode(logEntries));
+      await prefs.setString('toke_staff_notices',
+          jsonEncode(staffNotices.take(500).map((notice) => notice.toJson()).toList()));
+      await prefs.setString('toke_notice_acks', jsonEncode(
+          noticeAckTeams.map((id, teamIds) => MapEntry(id, teamIds.toList()))));
+      await prefs.setString('toke_sounded_sos_keys',
+          jsonEncode(_soundedSosKeys.toList().take(300).toList()));
+      await prefs.setInt('toke_events_cursor', _eventsCursor);
+      if (_sosAlertBaselineId != null) {
+        await prefs.setInt('toke_sos_alert_baseline_id', _sosAlertBaselineId!);
+      }
+      if (raceStartAt != null) {
+        await prefs.setString('toke_race_start_at', raceStartAt!.toUtc().toIso8601String());
+      }
+      await prefs.setString('toke_team_start_times', jsonEncode(
+          teamStartTimes.map((id, time) => MapEntry(id, time.toUtc().toIso8601String()))));
     } catch (_) {}
   }
 
@@ -336,6 +465,12 @@ class AppState extends ChangeNotifier {
           jsonEncode(List<Map<String, dynamic>>.from(pendingQueue)));
     } catch (_) {}
   }
+
+  Map<String, dynamic> _teamLocalToRow(Team t) => {
+        ..._teamToRow(t),
+        'withdrawal_cp_id': t.withdrawalCpId,
+        'withdrawal_time': t.withdrawalTime,
+      };
 
   Map<String, dynamic> _teamToRow(Team t) => {
         'id': t.id,
@@ -357,6 +492,8 @@ class AppState extends ChangeNotifier {
         colorValue: (r['color'] as num?)?.toInt() ?? 0xFF0E4A7A,
         progress: (r['progress'] as num?)?.toDouble() ?? 0,
         status: (r['status'] ?? 'На дистанции').toString(),
+        withdrawalCpId: (r['withdrawal_cp_id'] as num?)?.toInt(),
+        withdrawalTime: r['withdrawal_time']?.toString(),
       );
 
   Map<String, dynamic> _cpToRow(Checkpoint c) => {
@@ -448,6 +585,7 @@ class AppState extends ChangeNotifier {
   Future<void> logout() async {
     // Сначала переключаем UI, не ждём доступности хранилища телефона.
     _loggedIn = false;
+    rememberLogin = false;
     judgeUnlocked = false;
     judgeCpId = null;
     role = AppRole.spectator;
@@ -456,15 +594,35 @@ class AppState extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove('toke_role_v1');
+      await prefs.remove('toke_remember_login');
+      await prefs.remove('toke_judge_cp_id');
     } catch (_) {}
   }
 
   /// Была ли уже выполнена авторизация (иначе показываем экран входа).
   bool get needsLogin => !_loggedIn;
   bool _loggedIn = false;
-  void markLoggedIn() {
+  bool rememberLogin = true;
+
+  /// Запоминаем доверенную сессию и роль, но никогда не сохраняем пароль/PIN.
+  Future<void> markLoggedIn({bool? remember}) async {
+    if (remember != null) rememberLogin = remember;
     _loggedIn = true;
     notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('toke_remember_login', rememberLogin);
+      if (rememberLogin) {
+        await prefs.setString('toke_role_v1', role.name);
+        if (role == AppRole.judge && judgeCpId != null) {
+          await prefs.setInt('toke_judge_cp_id', judgeCpId!);
+        } else {
+          await prefs.remove('toke_judge_cp_id');
+        }
+      } else {
+        await prefs.remove('toke_judge_cp_id');
+      }
+    } catch (_) {}
   }
 
   void lockJudge() {
@@ -574,9 +732,51 @@ class AppState extends ChangeNotifier {
     return pts;
   }
 
-  /// Километры команды по ближайшему пройденному КП (реальный маршрут).
+  /// Последний КП, подтверждённый приходом. Для схода хранится и локально,
+  /// и в событии kind=7, чтобы значение переживало перезапуск и синхронизацию.
+  Checkpoint? lastTakenCheckpointFor(Team team) {
+    if (checkpoints.isEmpty) return null;
+    var lastIndex = -1;
+    if (team.withdrawalCpId != null) {
+      lastIndex = checkpoints.indexWhere((c) => c.id == team.withdrawalCpId);
+    }
+    for (final visit in team.visits) {
+      if (visit.arrival == null) continue;
+      final index = checkpoints.indexWhere((c) => c.id == visit.cpId);
+      if (index > lastIndex) lastIndex = index;
+    }
+    if (lastIndex >= 0) return checkpoints[lastIndex];
+    // A position estimate/manual progress is not a confirmed arrival.
+    return null;
+  }
+
+  bool isWithdrawn(Team team) =>
+      team.withdrawalCpId != null && !team.status.startsWith('Финиш');
+
+  /// Единая подпись статуса для таблицы, карты, штаба и результатов.
+  String statusLabel(Team team) {
+    final cp = lastTakenCheckpointFor(team);
+    final withdrawal = cp == null
+        ? 'Сход'
+        : 'Сход • КП ${cp.shortName.isNotEmpty ? cp.shortName : cp.name} (${cp.km} км)';
+    if (team.status.contains('SOS')) {
+      return team.withdrawalCpId == null
+          ? team.status
+          : '${team.status} • $withdrawal';
+    }
+    if (team.status.startsWith('Финиш')) return team.status;
+    if (team.withdrawalCpId != null) return withdrawal;
+    return team.status;
+  }
+
+  /// Километры команды по последнему подтверждённому КП.
+  /// Для участника со сходом берём сохранённый КП, а не его текущую GPS-метку.
   int kmFor(Team t) {
     if (checkpoints.isEmpty) return 0;
+    if (t.withdrawalCpId != null) {
+      final saved = checkpoints.where((c) => c.id == t.withdrawalCpId).toList();
+      if (saved.isNotEmpty) return saved.first.km;
+    }
     final idx = t.progress.floor().clamp(0, checkpoints.length - 1);
     return checkpoints[idx].km;
   }
@@ -705,6 +905,10 @@ class AppState extends ChangeNotifier {
 
     final targetIdx = checkpoints.indexWhere((e) => e.id == cpId);
     if (targetIdx > t.progress) t.progress = targetIdx.toDouble();
+    if (isArrival && t.withdrawalCpId != null) {
+      final savedIndex = checkpoints.indexWhere((e) => e.id == t.withdrawalCpId);
+      if (targetIdx > savedIndex) t.withdrawalCpId = cpId;
+    }
     if (checkpoints.isNotEmpty && targetIdx == checkpoints.length - 1) {
       t.status = "Финиш ✅";
     }
@@ -728,6 +932,259 @@ class AppState extends ChangeNotifier {
     await _saveLocal();
     notifyListeners();
     if (AppConfig.isOnlineEnabled) await syncPending();
+  }
+
+  Checkpoint? get startCheckpoint {
+    if (checkpoints.isEmpty) return null;
+    for (final cp in checkpoints) {
+      if (cp.shortName.toLowerCase().contains('старт') ||
+          cp.name.toLowerCase().contains('старт')) return cp;
+    }
+    return checkpoints.first;
+  }
+
+  bool get raceStarted => raceStartAt != null;
+  DateTime? get startWindowDeadline =>
+      raceStartAt?.add(startWindow);
+  bool get startWindowOpen => startWindowDeadline != null &&
+      DateTime.now().toUtc().isBefore(startWindowDeadline!);
+  String get raceStartLabel =>
+      raceStartAt == null ? '—' : _moscowLabelFor(raceStartAt!);
+
+  bool teamHasStarted(String teamId) => teamStartTimes.containsKey(teamId);
+  String teamStartLabel(String teamId) {
+    final instant = teamStartTimes[teamId];
+    return instant == null ? '—' : _moscowLabelFor(instant);
+  }
+
+  void _restorePendingWithdrawals() {
+    for (final entry in _pendingWithdrawals.entries) {
+      final matches = teams.where((item) => item.id == entry.key).toList();
+      final cp = checkpoints.where((item) => item.id == entry.value.cpId).toList();
+      if (matches.isEmpty || cp.isEmpty) continue;
+      final team = matches.first;
+      if (team.status.startsWith('Финиш')) continue;
+      team.withdrawalCpId = entry.value.cpId;
+      team.withdrawalTime = entry.value.timeLabel;
+      if (!team.status.contains('SOS')) team.status = 'Сход';
+    }
+  }
+
+  void _restoreTeamStartMarks() {
+    if (raceStartAt != null) {
+      for (final team in teams) {
+        if (!teamHasStarted(team.id) && team.withdrawalCpId == null &&
+            !team.status.contains('SOS') && !team.status.startsWith('Финиш')) {
+          team.status = 'Ожидает старта';
+        }
+      }
+    }
+    final cp = startCheckpoint;
+    if (cp == null) return;
+    final startIndex = checkpoints.indexWhere((item) => item.id == cp.id);
+    for (final entry in teamStartTimes.entries) {
+      final matches = teams.where((item) => item.id == entry.key).toList();
+      if (matches.isEmpty) continue;
+      final team = matches.first;
+      Visit? visit;
+      for (final item in team.visits) {
+        if (item.cpId == cp.id) visit = item;
+      }
+      visit ??= Visit(cpId: cp.id);
+      if (!team.visits.contains(visit)) team.visits.add(visit);
+      visit.departure ??= _moscowLabelFor(entry.value);
+      if (startIndex >= 0 && startIndex > team.progress) {
+        team.progress = startIndex.toDouble();
+      }
+      if (team.withdrawalCpId == null && !team.status.contains('SOS') &&
+          !team.status.startsWith('Финиш')) team.status = 'На дистанции';
+    }
+  }
+
+  String get startWindowStatus {
+    final started = raceStartAt;
+    if (started == null) return 'Общий старт ещё не объявлен';
+    final remaining = started.add(startWindow).difference(DateTime.now().toUtc());
+    if (remaining.isNegative || remaining == Duration.zero) return 'Окно старта закрыто';
+    final seconds = remaining.inSeconds;
+    return 'До закрытия окна: ${(seconds ~/ 60).toString().padLeft(2, '0')}:'
+        '${(seconds % 60).toString().padLeft(2, '0')}';
+  }
+
+  bool _canManageRaceStart() =>
+      role == AppRole.staff || (role == AppRole.judge && judgeUnlocked);
+
+  String _moscowLabelFor(DateTime instant) {
+    final d = instant.toUtc().add(const Duration(hours: 3));
+    return '${d.day.toString().padLeft(2, '0')}.${d.month.toString().padLeft(2, '0')} '
+        '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}:'
+        '${d.second.toString().padLeft(2, '0')}';
+  }
+
+  String _moscowIsoFor(DateTime instant) =>
+      instant.toUtc().add(const Duration(hours: 3)).toIso8601String()
+          .replaceFirst('Z', '+03:00');
+
+  /// Объявить единый официальный старт для всех команд и открыть окно выхода 30 минут.
+  Future<bool> startRace() async {
+    if (!_canManageRaceStart() || raceStartAt != null || teams.isEmpty) return false;
+    final cp = startCheckpoint;
+    if (cp == null) return false;
+    final instant = DateTime.now().toUtc();
+    final label = _moscowLabelFor(instant);
+    final startIndex = checkpoints.indexWhere((item) => item.id == cp.id);
+    raceStartAt = instant;
+    for (final team in teams) {
+      if (startIndex >= 0) team.progress = startIndex.toDouble();
+      if (!team.status.contains('SOS') &&
+          !team.status.startsWith('Финиш') &&
+          team.withdrawalCpId == null &&
+          !teamHasStarted(team.id)) {
+        team.status = 'Ожидает старта';
+      }
+      pendingQueue.add({
+        'team_id': team.id,
+        'cp_id': cp.id,
+        'kind': 8,
+        'time_label': label,
+        'comment': 'RACE_START:${instant.toIso8601String()}',
+        'lat': cp.lat,
+        'lng': cp.lng,
+        'created_at': _moscowIsoFor(instant),
+      });
+    }
+    logEntries.insert(0, '$label — ОБЩИЙ СТАРТ гонки. Окно выхода — 30 минут.');
+    _trimLog();
+    await _saveLocal();
+    notifyListeners();
+    if (AppConfig.isOnlineEnabled) await syncPending();
+    return true;
+  }
+
+  /// Судья фиксирует фактический выход команды от стартового КП.
+  Future<bool> markTeamStarted(String teamId) async {
+    if (!_canManageRaceStart() || raceStartAt == null || teamHasStarted(teamId)) return false;
+    final found = teams.where((team) => team.id == teamId).toList();
+    final cp = startCheckpoint;
+    if (found.isEmpty || cp == null) return false;
+    final team = found.first;
+    if (team.withdrawalCpId != null || team.status.startsWith('Финиш')) return false;
+    if (!DateTime.now().toUtc().isBefore(raceStartAt!.add(startWindow))) {
+      await _checkStartWindow();
+      return false;
+    }
+
+    final now = DateTime.now().toUtc();
+    final label = _moscowLabelFor(now);
+    teamStartTimes[teamId] = now;
+    Visit? visit;
+    for (final item in team.visits) {
+      if (item.cpId == cp.id) visit = item;
+    }
+    visit ??= Visit(cpId: cp.id);
+    if (!team.visits.contains(visit)) team.visits.add(visit);
+    visit.departure = label;
+    final startIndex = checkpoints.indexWhere((item) => item.id == cp.id);
+    if (startIndex >= 0 && startIndex > team.progress) {
+      team.progress = startIndex.toDouble();
+    }
+    if (!team.status.contains('SOS')) team.status = 'На дистанции';
+    lastRecordInfo = '$label — ${team.title}: СТАРТ с КП ${cp.shortName}';
+    logEntries.insert(0, lastRecordInfo!);
+    _trimLog();
+    pendingQueue.add({
+      'team_id': teamId,
+      'cp_id': cp.id,
+      'kind': 9,
+      'time_label': label,
+      'comment': 'Команда стартовала в течение 30-минутного окна',
+      'lat': cp.lat,
+      'lng': cp.lng,
+      'created_at': _moscowIsoFor(now),
+    });
+    await _saveLocal();
+    notifyListeners();
+    if (AppConfig.isOnlineEnabled) await syncPending();
+    return true;
+  }
+
+  Future<void> _checkStartWindow() async {
+    final started = raceStartAt;
+    if (started == null) return;
+    if (_canManageRaceStart() &&
+        !_closingStartWindow &&
+        !DateTime.now().toUtc().isBefore(started.add(startWindow))) {
+      final cp = startCheckpoint;
+      if (cp != null) {
+        _closingStartWindow = true;
+        final deadline = started.add(startWindow);
+        try {
+          for (final team in List<Team>.from(teams)) {
+            if (!teamHasStarted(team.id) &&
+                team.withdrawalCpId == null &&
+                !team.status.startsWith('Финиш')) {
+              await markTeamWithdrawal(
+                team.id,
+                atCheckpoint: cp,
+                eventTime: deadline,
+                reason: 'Автоматический сход: не стартовала в течение 30 минут',
+                syncImmediately: false,
+              );
+            }
+          }
+          if (AppConfig.isOnlineEnabled && pendingQueue.isNotEmpty) {
+            await syncPending();
+          }
+        } finally {
+          _closingStartWindow = false;
+        }
+      }
+    }
+    notifyListeners();
+  }
+
+  /// Фиксирует сход и последний КП с подтверждённым приходом.
+  /// Будущие отметки не блокируются; если команда позднее возьмёт следующий КП,
+  /// сохранённая точка результата продвинется вместе с реальной отметкой.
+  Future<bool> markTeamWithdrawal(
+    String teamId, {
+    Checkpoint? atCheckpoint,
+    DateTime? eventTime,
+    String? reason,
+    bool syncImmediately = true,
+  }) async {
+    if (role != AppRole.staff && role != AppRole.judge) return false;
+    if (role == AppRole.judge && !judgeUnlocked) return false;
+    final found = teams.where((team) => team.id == teamId).toList();
+    if (found.isEmpty) return false;
+    final team = found.first;
+    if (team.status.startsWith('Финиш') || team.withdrawalCpId != null) return false;
+    final cp = atCheckpoint ?? lastTakenCheckpointFor(team);
+    if (cp == null) return false;
+
+    final now = eventTime == null ? liveClockLabel : _moscowLabelFor(eventTime);
+    team.withdrawalCpId = cp.id;
+    team.withdrawalTime = now;
+    if (!team.status.contains('SOS')) team.status = 'Сход';
+    final detail = 'последний КП ${cp.shortName.isNotEmpty ? cp.shortName : cp.name} (${cp.km} км)';
+    final reasonText = reason == null ? '' : ' • $reason';
+    lastRecordInfo = '$now — ${team.title}: СХОД, $detail$reasonText';
+    logEntries.insert(0, lastRecordInfo!);
+    _trimLog();
+    pendingQueue.add({
+      'team_id': teamId,
+      'cp_id': cp.id,
+      'kind': 7,
+      'time_label': now,
+      'comment': 'Сход с дистанции; $detail$reasonText',
+      'lat': cp.lat,
+      'lng': cp.lng,
+      'created_at': eventTime == null ? stampIso : _moscowIsoFor(eventTime),
+    });
+    await _saveLocal();
+    notifyListeners();
+    if (AppConfig.isOnlineEnabled && syncImmediately) await syncPending();
+    return true;
   }
 
   /// Отменить последнюю свою отметку (в течение 2 минут, только в боевом режиме).
@@ -899,6 +1356,95 @@ class AppState extends ChangeNotifier {
     if (AppConfig.isOnlineEnabled) await syncPending();
   }
 
+  List<StaffNotice> noticesForTeam(String teamId) => staffNotices
+      .where((notice) => notice.teamId == teamId)
+      .toList(growable: false);
+
+  List<StaffNotice> get staffNoticeHistory {
+    final unique = <String, StaffNotice>{};
+    for (final notice in staffNotices) {
+      unique.putIfAbsent(notice.id, () => notice);
+    }
+    return unique.values.toList(growable: false);
+  }
+
+  bool noticeAcknowledged(String messageId, String teamId) =>
+      noticeAckTeams[messageId]?.contains(teamId) ?? false;
+
+  int noticeAckCount(String messageId) => noticeAckTeams[messageId]?.length ?? 0;
+
+  int noticeTargetCount(String messageId) => staffNotices
+      .where((notice) => notice.id == messageId)
+      .map((notice) => notice.teamId)
+      .toSet()
+      .length;
+
+  Future<String?> sendStaffNotice(String message, {required bool urgent}) async {
+    if (role != AppRole.staff || teams.isEmpty) return null;
+    final text = message.trim();
+    if (text.isEmpty) return null;
+    final body = text.length > 500 ? text.substring(0, 500) : text;
+    final now = DateTime.now().toUtc();
+    final messageId = now.microsecondsSinceEpoch.toString();
+    final label = liveClockLabel;
+    final payload = jsonEncode({
+      'toke_notice': true,
+      'id': messageId,
+      'urgent': urgent,
+      'text': body,
+    });
+    for (final team in teams) {
+      staffNotices.insert(0, StaffNotice(
+        id: messageId,
+        teamId: team.id,
+        text: body,
+        timeLabel: label,
+        urgent: urgent,
+      ));
+      pendingQueue.add({
+        'team_id': team.id,
+        'cp_id': 0,
+        'kind': 10,
+        'time_label': label,
+        'comment': payload,
+        'created_at': _moscowIsoFor(now),
+      });
+    }
+    if (staffNotices.length > 500) {
+      staffNotices.removeRange(500, staffNotices.length);
+    }
+    logEntries.insert(0,
+        '$label — ШТАБ → ВСЕМ ГОНЩИКАМ: ${urgent ? 'СРОЧНО: ' : ''}$body');
+    _trimLog();
+    await _saveLocal();
+    notifyListeners();
+    if (AppConfig.isOnlineEnabled) await syncPending();
+    return messageId;
+  }
+
+  Future<bool> acknowledgeStaffNotice({
+    required String messageId,
+    required String teamId,
+  }) async {
+    if (role != AppRole.rider ||
+        !staffNotices.any((notice) => notice.id == messageId &&
+            notice.teamId == teamId && notice.urgent) ||
+        noticeAcknowledged(messageId, teamId)) return false;
+    noticeAckTeams.putIfAbsent(messageId, () => <String>{}).add(teamId);
+    pendingQueue.add({
+      'team_id': teamId,
+      'cp_id': 0,
+      'kind': 11,
+      'time_label': liveClockLabel,
+      'comment': jsonEncode({'toke_notice_ack': true, 'id': messageId}),
+      'created_at': stampIso,
+    });
+    await _saveLocal();
+    notifyListeners();
+    if (AppConfig.isOnlineEnabled) await syncPending();
+    return true;
+  }
+
   Future<void> sendSos({
     required String teamId,
     required double lat,
@@ -929,7 +1475,7 @@ class AppState extends ChangeNotifier {
   Future<void> clearSos(String teamId) async {
     final t = teams.where((e) => e.id == teamId).toList();
     if (t.isEmpty) return;
-    t.first.status = "На дистанции";
+    t.first.status = t.first.withdrawalCpId == null ? "На дистанции" : "Сход";
     logEntries.insert(0, "$liveClockLabel — ${t.first.title}: SOS СНЯТ");
     _trimLog();
     pendingQueue.add({
@@ -1425,10 +1971,25 @@ class AppState extends ChangeNotifier {
         }
       }
 
+      // Первый запуск новой версии: запоминаем границу старых событий,
+      // чтобы не проигрывать звуковую тревогу по архивным SOS при старте приложения.
+      if (_sosAlertBaselineId == null) {
+        final baselineResponse = await _get('$_eventsUrl?select=id&order=id.desc&limit=1');
+        if (baselineResponse != null &&
+            baselineResponse.statusCode >= 200 &&
+            baselineResponse.statusCode < 300) {
+          final baselineRows = (jsonDecode(baselineResponse.body) as List)
+              .cast<Map<String, dynamic>>();
+          _sosAlertBaselineId = baselineRows.isEmpty
+              ? 0
+              : (baselineRows.first['id'] as num?)?.toInt() ?? 0;
+        }
+      }
+
       // 2) Отметки судей и SOS
       final resEvents = await _get('$_eventsUrl'
           '?select=id,team_id,cp_id,kind,time_label,comment,lat,lng,created_at'
-          '&kind=in.(0,1,2,3,4,6)&id=gt.$_eventsCursor&order=id.asc&limit=100');
+          '&kind=in.(0,1,2,3,4,6,7,8,9,10,11)&id=gt.$_eventsCursor&order=id.asc&limit=100');
       if (resEvents != null &&
           resEvents.statusCode >= 200 &&
           resEvents.statusCode < 300) {
@@ -1496,7 +2057,11 @@ class AppState extends ChangeNotifier {
             colorValue:
                 (row['color'] as num?)?.toInt() ?? TokeData.teamColors[0],
             progress: 0,
-            status: "На дистанции",
+            status: teamStartTimes.containsKey(id)
+                ? "На дистанции"
+                : raceStartAt == null
+                    ? "На дистанции"
+                    : "Ожидает старта",
           ));
         }
       }
@@ -1526,8 +2091,13 @@ class AppState extends ChangeNotifier {
         }
       }
 
-      notifyListeners();
+      // События схода и старта могли прийти до загрузки справочника команд.
+      _restorePendingWithdrawals();
+      _restoreTeamStartMarks();
       _pulling = false;
+      await _saveLocal();
+      await _checkStartWindow();
+      notifyListeners();
     } catch (e) {
       _pulling = false;
       final msg = e.toString();
@@ -1543,6 +2113,19 @@ class AppState extends ChangeNotifier {
   Set<String> _appliedKeys = {};
 
   void _applyRemote(List<JudgeEvent> events) {
+    // Сначала узнаём подтверждения из текущей пачки, чтобы не подавать
+    // повторный звук для уже прочитанного срочного сообщения при холодном старте.
+    for (final ackEvent in events.where((event) => event.kind == 11)) {
+      try {
+        final payload = jsonDecode(ackEvent.comment);
+        if (payload is Map && payload['toke_notice_ack'] == true) {
+          final messageId = (payload['id'] ?? '').toString();
+          if (messageId.isNotEmpty) {
+            noticeAckTeams.putIfAbsent(messageId, () => <String>{}).add(ackEvent.teamId);
+          }
+        }
+      } catch (_) {}
+    }
     for (final ev in events) {
       final key = '${ev.teamId}|${ev.cpId}|${ev.kind}|${ev.timeLabel}|${ev.comment}';
       if (_appliedKeys.contains(key)) continue;
@@ -1552,6 +2135,98 @@ class AppState extends ChangeNotifier {
       for (final t in teams) {
         if (t.id == ev.teamId) team = t;
       }
+      if (ev.kind == 8) {
+        final rawStart = ev.comment.startsWith('RACE_START:')
+            ? ev.comment.substring('RACE_START:'.length)
+            : ev.createdAt;
+        final parsedStart = DateTime.tryParse(rawStart)?.toUtc();
+        if (parsedStart != null &&
+            (raceStartAt == null || parsedStart.isBefore(raceStartAt!))) {
+          final firstAnnouncement = raceStartAt == null;
+          raceStartAt = parsedStart;
+          if (firstAnnouncement) {
+            for (final entry in teams) {
+              if (!entry.status.contains('SOS') &&
+                  !entry.status.startsWith('Финиш') &&
+                  entry.withdrawalCpId == null &&
+                  !teamHasStarted(entry.id)) {
+                entry.status = 'Ожидает старта';
+                final startIndex = checkpoints.indexWhere((c) => c.id == ev.cpId);
+                if (startIndex >= 0) entry.progress = startIndex.toDouble();
+              }
+            }
+            logEntries.insert(0,
+                '${_moscowLabelFor(parsedStart)} — ОБЩИЙ СТАРТ гонки. Окно выхода — 30 минут.');
+            _trimLog();
+          }
+        }
+        continue;
+      }
+      if (ev.kind == 9) {
+        final startTime = DateTime.tryParse(ev.createdAt)?.toUtc() ??
+            DateTime.now().toUtc();
+        teamStartTimes.putIfAbsent(ev.teamId, () => startTime);
+        if (team != null) {
+          final startCp = startCheckpoint;
+          if (startCp != null) {
+            Visit? startVisit;
+            for (final item in team.visits) {
+              if (item.cpId == startCp.id) startVisit = item;
+            }
+            startVisit ??= Visit(cpId: startCp.id);
+            if (!team.visits.contains(startVisit)) team.visits.add(startVisit);
+            startVisit.departure ??= ev.timeLabel;
+            final startIndex = checkpoints.indexWhere((c) => c.id == startCp.id);
+            if (startIndex > team.progress) team.progress = startIndex.toDouble();
+          }
+          if (team.withdrawalCpId == null && !team.status.contains('SOS') &&
+              !team.status.startsWith('Финиш')) team.status = 'На дистанции';
+          logEntries.insert(0,
+              '${ev.timeLabel} — ${team.title}: СТАРТ с КП ${startCheckpoint?.name ?? ev.cpId}');
+          _trimLog();
+        }
+        continue;
+      }
+      if (ev.kind == 10) {
+        try {
+          final payload = jsonDecode(ev.comment);
+          if (payload is Map && payload['toke_notice'] == true) {
+            final notice = StaffNotice(
+              id: (payload['id'] ?? '').toString(),
+              teamId: ev.teamId,
+              text: (payload['text'] ?? '').toString(),
+              timeLabel: ev.timeLabel,
+              urgent: payload['urgent'] == true,
+            );
+            if (notice.id.isNotEmpty &&
+                !staffNotices.any((item) => item.id == notice.id && item.teamId == notice.teamId)) {
+              staffNotices.insert(0, notice);
+              if (staffNotices.length > 500) {
+                staffNotices.removeRange(500, staffNotices.length);
+              }
+              if (notice.urgent && role == AppRole.rider && myTeamId == ev.teamId &&
+                  !noticeAcknowledged(notice.id, ev.teamId)) {
+                SystemSound.play(SystemSoundType.alert);
+                HapticFeedback.vibrate();
+              }
+            }
+          }
+        } catch (_) {}
+        continue;
+      }
+      if (ev.kind == 11) {
+        try {
+          final payload = jsonDecode(ev.comment);
+          if (payload is Map && payload['toke_notice_ack'] == true) {
+            final messageId = (payload['id'] ?? '').toString();
+            if (messageId.isNotEmpty) {
+              noticeAckTeams.putIfAbsent(messageId, () => <String>{}).add(ev.teamId);
+            }
+          }
+        } catch (_) {}
+        continue;
+      }
+      if (ev.kind == 7) _pendingWithdrawals[ev.teamId] = ev;
       if (team == null) continue;
 
       final idx = checkpoints.indexWhere((c) => c.id == ev.cpId);
@@ -1572,6 +2247,10 @@ class AppState extends ChangeNotifier {
             v.departure ??= ev.timeLabel;
           }
           if (idx > team.progress) team.progress = idx.toDouble();
+          if (ev.kind == 0 && team.withdrawalCpId != null) {
+            final savedIndex = checkpoints.indexWhere((c) => c.id == team!.withdrawalCpId);
+            if (idx > savedIndex) team.withdrawalCpId = ev.cpId;
+          }
           if (idx == checkpoints.length - 1) team.status = "Финиш ✅";
           final cpName = checkpoints[idx].name;
           logEntries.insert(0,
@@ -1595,6 +2274,18 @@ class AppState extends ChangeNotifier {
           }
           break;
         case 3: // SOS
+          final sosAlertKey = ev.id?.toString() ??
+              '${ev.teamId}|${ev.timeLabel}|${ev.lat}|${ev.lng}';
+          if ((role == AppRole.judge || role == AppRole.staff) &&
+              _sosAlertBaselineId != null &&
+              (ev.id ?? 0) > _sosAlertBaselineId! &&
+              _soundedSosKeys.add(sosAlertKey)) {
+            SystemSound.play(SystemSoundType.alert);
+            HapticFeedback.vibrate();
+            if (_soundedSosKeys.length > 300) {
+              _soundedSosKeys.remove(_soundedSosKeys.first);
+            }
+          }
           team.status = "🆘 SOS!";
           logEntries.insert(0,
               "${ev.timeLabel} — 🆘 SOS! ${team.title}${ev.lat != null ? ' (${ev.lat!.toStringAsFixed(4)}, ${ev.lng!.toStringAsFixed(4)})' : ''}");
@@ -1605,7 +2296,7 @@ class AppState extends ChangeNotifier {
           break;
         case 4: // SOS СНЯТ
           if (team.status.contains('SOS')) {
-            team.status = "На дистанции";
+            team.status = team.withdrawalCpId == null ? "На дистанции" : "Сход";
             logEntries.insert(0, "${ev.timeLabel} — ${team.title}: SOS СНЯТ (с другого устройства)");
             _trimLog();
           }
@@ -1614,6 +2305,18 @@ class AppState extends ChangeNotifier {
           logEntries.insert(0,
               "${ev.timeLabel} — ${team.title}: комментарий гонщика — ${ev.comment}");
           _trimLog();
+          break;
+        case 7: // сход с сохранением последнего КП
+          if (!team.status.startsWith('Финиш') &&
+              checkpoints.any((c) => c.id == ev.cpId)) {
+            team.withdrawalCpId = ev.cpId;
+            team.withdrawalTime = ev.timeLabel;
+            if (!team.status.contains('SOS')) team.status = 'Сход';
+            final cp = checkpoints.firstWhere((c) => c.id == ev.cpId);
+            logEntries.insert(0,
+                "${ev.timeLabel} — ${team.title}: СХОД, последний КП ${cp.name} (${cp.km} км)");
+            _trimLog();
+          }
           break;
       }
     }
@@ -1836,7 +2539,7 @@ class AppState extends ChangeNotifier {
         : AndroidSettings(
             accuracy: LocationAccuracy.high,
             distanceFilter: 15,
-            intervalDuration: Duration(seconds: AppConfig.riderIntervalSeconds),
+            intervalDuration: Duration(seconds: AppConfig.riderFastIntervalSeconds),
             foregroundNotificationConfig: const ForegroundNotificationConfig(
               notificationTitle: "TOKE • трекер включён",
               notificationText: "Ваше положение передаётся в штаб. Не выключайте трекер.",
@@ -1850,9 +2553,15 @@ class AppState extends ChangeNotifier {
     _posSub = Geolocator.getPositionStream(locationSettings: settings)
         .listen((pos) async {
       final now = DateTime.now();
+      final speedMps = pos.speed.isFinite && pos.speed > 0 ? pos.speed : 0.0;
+      final minIntervalSeconds = speedMps >= AppConfig.riderFastSpeedMps
+          ? AppConfig.riderFastIntervalSeconds
+          : speedMps >= AppConfig.riderMediumSpeedMps
+              ? AppConfig.riderMediumIntervalSeconds
+              : AppConfig.riderIntervalSeconds;
       if (_lastPointAt != null &&
-          now.difference(_lastPointAt!).inSeconds < AppConfig.riderIntervalSeconds - 3) {
-        return; // не чаще заданного интервала
+          now.difference(_lastPointAt!).inSeconds < minIntervalSeconds - 2) {
+        return; // на скорости точки чаще, на малой скорости бережём батарею
       }
       _lastPointAt = now;
       riderLastLat = pos.latitude;
@@ -1962,6 +2671,7 @@ class AppState extends ChangeNotifier {
     _simTimer?.cancel();
     _liveTimer?.cancel();
     _queueTimer?.cancel();
+    _raceWindowTimer?.cancel();
     _riderTimer?.cancel();
     super.dispose();
   }
@@ -2135,7 +2845,9 @@ extension RaceAnalytics on AppState {
     final kmDone = kmFor(t);
     final total = checkpoints.isEmpty ? 300.0 : checkpoints.last.km.toDouble();
     final left = total - kmDone;
-    final eta = avg > 3 ? left / avg : null;
+    final eta = avg > 3 && !isWithdrawn(t) && !t.status.startsWith('Финиш')
+        ? left / avg
+        : null;
 
     return TeamStats(
       teamId: t.id,
@@ -2151,8 +2863,8 @@ extension RaceAnalytics on AppState {
       cpDone: t.visits.where((v) => v.arrival != null).length,
       lastSeen: lastLabel,
       lastSeenHoursAgo: ago,
-      status: t.status,
-      isStale: ago > 3 && !t.status.startsWith("Финиш"),
+      status: statusLabel(t),
+      isStale: ago > 3 && !t.status.startsWith("Финиш") && !isWithdrawn(t),
       suspiciousLegs: [
         for (final l in suspicious)
           '${l.fromName} → ${l.toName}: ${l.speed.toStringAsFixed(0)} км/ч',

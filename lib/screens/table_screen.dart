@@ -14,7 +14,7 @@ class TableScreen extends StatelessWidget {
       builder: (_, __) {
         final serviced = state.servicedCheckpoints;
         final sorted = [...state.teams]
-          ..sort((a, b) => b.progress.compareTo(a.progress));
+          ..sort((a, b) => state.kmFor(b).compareTo(state.kmFor(a)));
         return Column(
           children: [
             Padding(
@@ -74,10 +74,20 @@ class TableScreen extends StatelessWidget {
                               onTap: state.canEdit
                                   ? () => showTeamSheet(context, state, t.id)
                                   : null,
-                              child: Text(
-                                  "${t.title}\n${state.kmFor(t)} км",
-                                  style: const TextStyle(
-                                      fontWeight: FontWeight.bold)),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text('${t.title} • ${state.kmFor(t)} км',
+                                      style: const TextStyle(fontWeight: FontWeight.bold)),
+                                  Text(state.statusLabel(t),
+                                      style: TextStyle(
+                                          fontSize: 11,
+                                          color: state.isWithdrawn(t)
+                                              ? Colors.deepOrange.shade800
+                                              : Colors.black54)),
+                                ],
+                              ),
                             )),
                             for (final c in serviced)
                               DataCell(_cell(t, c.id)),

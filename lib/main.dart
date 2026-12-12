@@ -10,6 +10,7 @@ import 'screens/judge_screen.dart';
 import 'screens/rider_screen.dart';
 import 'screens/settings_screen.dart';
 import 'screens/analytics_screen.dart';
+import 'screens/results_print_screen.dart';
 import 'screens/login_screen.dart';
 
 void main() => runApp(const TokeApp());
@@ -49,6 +50,7 @@ class _TokeAppState extends State<TokeApp> {
             TableScreen(state: state),
             BarsScreen(state: state),
             AnalyticsScreen(state: state),
+            ResultsPrintScreen(state: state),
             JudgeScreen(state: state),
             SettingsScreen(state: state),
           ],
@@ -76,6 +78,7 @@ class _TokeAppState extends State<TokeApp> {
             NavigationDestination(icon: Icon(Icons.table_chart_outlined), label: "Таблица"),
             NavigationDestination(icon: Icon(Icons.bar_chart), label: "График"),
             NavigationDestination(icon: Icon(Icons.dashboard_outlined), label: "Штаб"),
+            NavigationDestination(icon: Icon(Icons.print_outlined), label: "Печать"),
             NavigationDestination(icon: Icon(Icons.gavel), label: "Судья"),
             NavigationDestination(icon: Icon(Icons.settings_outlined), label: "Настройки"),
           ],

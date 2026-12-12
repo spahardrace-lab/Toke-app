@@ -11,7 +11,7 @@ class BarsScreen extends StatelessWidget {
       animation: state,
       builder: (_, __) {
         final sorted = [...state.teams]
-          ..sort((a, b) => b.progress.compareTo(a.progress));
+          ..sort((a, b) => state.kmFor(b).compareTo(state.kmFor(a)));
         final maxP = state.checkpoints.isEmpty
             ? 1.0
             : (state.checkpoints.length - 1).toDouble();
@@ -43,6 +43,15 @@ class BarsScreen extends StatelessWidget {
                       Text("${state.kmFor(t)} / 300 км",
                           style: const TextStyle(fontWeight: FontWeight.bold)),
                     ]),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2, bottom: 2),
+                      child: Text(state.statusLabel(t),
+                          style: TextStyle(
+                              fontSize: 11,
+                              color: state.isWithdrawn(t)
+                                  ? Colors.deepOrange.shade800
+                                  : Colors.black54)),
+                    ),
                     const SizedBox(height: 4),
                     Stack(children: [
                       Container(

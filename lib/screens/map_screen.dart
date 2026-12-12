@@ -39,7 +39,7 @@ const Map<MapLayerType, TileSource> kTileSources = {
     ["assets/offline_map/{z}/{x}/{y}.png"],
     "© OpenStreetMap contributors · офлайн",
     minNativeZoom: 7,
-    maxNativeZoom: 10,
+    maxNativeZoom: 14,
     maxZoom: 19,
     bundled: true,
   ),
@@ -48,7 +48,7 @@ const Map<MapLayerType, TileSource> kTileSources = {
     ["assets/offline_map/{z}/{x}/{y}.png"],
     "© OpenStreetMap · ArcticDEM / PGC CC BY 4.0",
     minNativeZoom: 7,
-    maxNativeZoom: 10,
+    maxNativeZoom: 14,
     maxZoom: 19,
     bundled: true,
     overlayAssetTemplate: "assets/offline_topography/{z}/{x}/{y}.png",
@@ -87,9 +87,74 @@ const Map<MapLayerType, TileSource> kTileSources = {
   ),
 };
 
-class MapScreen extends StatelessWidget {
+class MapScreen extends StatefulWidget {
   final AppState state;
   const MapScreen({super.key, required this.state});
+
+  @override
+  State<MapScreen> createState() => _MapScreenState();
+}
+
+class _MapScreenState extends State<MapScreen> {
+  AppState get state => widget.state;
+
+  final MapController _mapController = MapController();
+  bool _mapReady = false;
+  bool _followRider = true;
+  bool _hasCenteredOnRider = false;
+  double _mapZoom = 8;
+  LatLng? _lastFollowPoint;
+
+  LatLng? get _riderGpsPoint {
+    final lat = state.riderLastLat;
+    final lng = state.riderLastLng;
+    if (lat == null || lng == null) return null;
+    return LatLng(lat, lng);
+  }
+
+  void _onMapReady() {
+    _mapReady = true;
+    _scheduleRiderFollow(force: true);
+  }
+
+  void _onPositionChanged(MapCamera camera, bool hasGesture) {
+    _mapZoom = camera.zoom;
+    if (state.role == AppRole.rider && hasGesture && _followRider) {
+      setState(() => _followRider = false);
+    }
+  }
+
+  void _scheduleRiderFollow({bool force = false}) {
+    if (!_mapReady ||
+        state.role != AppRole.rider ||
+        (!force && (!_followRider || !state.riderTracking))) {
+      return;
+    }
+    final target = _riderGpsPoint;
+    if (target == null) return;
+    if (!force && target == _lastFollowPoint) return;
+    _lastFollowPoint = target;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_mapReady || state.role != AppRole.rider) return;
+      if (!force && (!_followRider || !state.riderTracking)) return;
+      final zoom = _hasCenteredOnRider ? _mapZoom : 14.0;
+      _mapController.move(target, zoom);
+      _mapZoom = zoom;
+      _hasCenteredOnRider = true;
+    });
+  }
+
+  void _centerOnRider() {
+    setState(() => _followRider = true);
+    _lastFollowPoint = null;
+    if (_riderGpsPoint == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Жду GPS-точку. Запустите трекер на этом телефоне.'),
+      ));
+      return;
+    }
+    _scheduleRiderFollow(force: true);
+  }
 
   /// В роли «Гонщик» показываем только свою команду.
   Iterable<Team> _visibleTeams(AppState s) => s.role == AppRole.rider
@@ -215,6 +280,9 @@ class MapScreen extends StatelessWidget {
     return AnimatedBuilder(
       animation: state,
       builder: (_, __) {
+        if (state.role == AppRole.rider && _followRider) {
+          _scheduleRiderFollow();
+        }
         final route = state.checkpoints.map((c) => c.position).toList();
         final tileSource = kTileSources[state.mapLayer]!;
         final mapTiles = <Widget>[];
@@ -237,7 +305,7 @@ class MapScreen extends StatelessWidget {
               minZoom: 0,
               minNativeZoom: 7,
               maxZoom: 19,
-              maxNativeZoom: 11,
+              maxNativeZoom: 13,
               errorImage: const AssetImage('assets/common/blank_tile.png'),
             ));
           }
@@ -315,6 +383,7 @@ class MapScreen extends StatelessWidget {
             continue;
           }
           final sos = t.status.contains("SOS");
+          final withdrawn = state.isWithdrawn(t);
           // Нет свежих точек с телефона команды — метка серая:
           // на карте видно, что здесь команда была, а не что она здесь.
           final stale = !state.hasFreshFix(t.id);
@@ -332,9 +401,13 @@ class MapScreen extends StatelessWidget {
                 children: [
                   CircleAvatar(
                     radius: 16,
-                    backgroundColor:
-                        stale ? const Color(0xFF9AA9B8) : Color(t.colorValue),
-                    child: Icon(sos ? Icons.warning : Icons.kitesurfing,
+                    backgroundColor: stale
+                        ? const Color(0xFF9AA9B8)
+                        : withdrawn
+                            ? Colors.deepOrange.shade700
+                            : Color(t.colorValue),
+                    child: Icon(
+                        sos ? Icons.warning : (withdrawn ? Icons.flag : Icons.kitesurfing),
                         color: Colors.white, size: 17),
                   ),
                   if (stale)
@@ -402,20 +475,38 @@ class MapScreen extends StatelessWidget {
                         onPressed: state.toggleSimulation,
                         child: Text(state.simulating ? "⏸ Пауза" : "▶ Тест")),
                 ]),
+                if (state.role == AppRole.rider) ...[
+                  const SizedBox(height: 4),
+                  Row(children: [
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        onPressed: () => _exportDailyTrack(context),
+                        icon: const Icon(Icons.file_download_outlined, size: 18),
+                        label: const Text('Экспорт GPX'),
+                      ),
+                    ),
+                  ]),
+                ],
                 if (state.role != AppRole.rider) ...[
                   const SizedBox(height: 4),
                   Row(children: [
-                  Expanded(child: OutlinedButton.icon(
-                    onPressed: () => _clearVisibleTracks(context),
-                    icon: const Icon(Icons.clear_all, size: 18),
-                    label: const Text('Очистить линии'),
-                  )),
-                  const SizedBox(width: 8),
-                  Expanded(child: ElevatedButton.icon(
-                    onPressed: () => _exportDailyTrack(context),
-                    icon: const Icon(Icons.file_download_outlined, size: 18),
-                    label: const Text('Экспорт GPX'),
-                  )),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () => _clearVisibleTracks(context),
+                        icon: const Icon(Icons.clear_all, size: 18),
+                        label: const Text('Очистить линии'),
+                      ),
+                    ),
+                    if (state.role == AppRole.staff) ...[
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          onPressed: () => _exportDailyTrack(context),
+                          icon: const Icon(Icons.file_download_outlined, size: 18),
+                          label: const Text('Экспорт GPX'),
+                        ),
+                      ),
+                    ],
                   ]),
                 ],
               ]),
@@ -424,8 +515,17 @@ class MapScreen extends StatelessWidget {
               child: Stack(
                 children: [
                   FlutterMap(
-                    options: const MapOptions(
-                        initialCenter: LatLng(62.35, 35.10), initialZoom: 8),
+                    mapController: _mapController,
+                    options: MapOptions(
+                      initialCenter: state.role == AppRole.rider
+                          ? (_riderGpsPoint ?? const LatLng(62.35, 35.10))
+                          : const LatLng(62.35, 35.10),
+                      initialZoom: state.role == AppRole.rider && _riderGpsPoint != null
+                          ? 14
+                          : 8,
+                      onMapReady: _onMapReady,
+                      onPositionChanged: _onPositionChanged,
+                    ),
                     children: [
                       ...mapTiles,
                       PolylineLayer(polylines: polylines),
@@ -447,6 +547,28 @@ class MapScreen extends StatelessWidget {
                       ),
                     ),
                   ),
+                  if (state.role == AppRole.rider)
+                    Positioned(
+                      right: 10,
+                      bottom: 38,
+                      child: Material(
+                        color: Colors.white.withOpacity(0.96),
+                        elevation: 3,
+                        shape: const CircleBorder(),
+                        child: IconButton(
+                          tooltip: _followRider && state.riderTracking
+                              ? 'Автоследование за GPS включено'
+                              : 'Вернуться к моему GPS',
+                          onPressed: _centerOnRider,
+                          icon: Icon(
+                            _followRider && state.riderTracking
+                                ? Icons.gps_fixed
+                                : Icons.my_location,
+                            color: const Color(0xFF0E4A7A),
+                          ),
+                        ),
+                      ),
+                    ),
                   // Видимый переключатель слоя; выбранная подложка сохраняется.
                   Positioned(
                     top: 10,
@@ -596,10 +718,11 @@ class MapScreen extends StatelessWidget {
                   // (её видит только штаб: у судьи своя кнопка на его экране).
                   for (final t in _visibleTeams(state))
                     SizedBox(
-                      width: state.role == AppRole.staff &&
-                              t.status.contains('SOS')
-                          ? 250
-                          : 230,
+                      width: state.isWithdrawn(t)
+                          ? 270
+                          : state.role == AppRole.staff && t.status.contains('SOS')
+                              ? 250
+                              : 230,
                       child: Card(
                         color: state.selectedTeamIds.contains(t.id)
                             ? Colors.blue.shade50
@@ -615,7 +738,7 @@ class MapScreen extends StatelessWidget {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Text(
-                                  "${state.kmFor(t)} км • ${t.status}\nслед. ${state.nextCp(t).shortName}"),
+                                  "${state.kmFor(t)} км • ${state.statusLabel(t)}\nслед. ${state.nextCp(t).shortName}"),
                               if (state.role == AppRole.staff &&
                                   t.status.contains('SOS'))
                                 Padding(

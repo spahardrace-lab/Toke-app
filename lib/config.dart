@@ -8,17 +8,22 @@ class AppConfig {
   /// 15 — быстро, но много трафика; 60 — экономично; 300 — минимум.
   static const int pollSeconds = 60;
 
-  /// Сколько GPS-точек писать в базу от гонщика (секунды).
-  /// 30 — точно; 60 — экономит трафик и батарею вдвое.
+  /// Базовый интервал GPS-записи при низкой скорости, секунды.
+  /// На скорости выше 3 м/с — 25 сек, выше 6 м/с — 20 сек.
   static const int riderIntervalSeconds = 30;
+  /// Предел опроса GPS на Android; запись в Supabase всё равно зависит от скорости.
+  static const int riderFastIntervalSeconds = 20;
+  static const int riderMediumIntervalSeconds = 25;
+  static const double riderMediumSpeedMps = 3.0;
+  static const double riderFastSpeedMps = 6.0;
 
   /// Версия сборки — показывается в шапке приложения.
   /// Меняйте вместе с version в pubspec.yaml!
-  static const String appVersion = '1.9.7+28';
+  static const String appVersion = '1.9.9+37';
 
   /// Отпечаток сборки: меняется вместе с main.dart.
   /// Если в шапке «роли» нет — значит установлен старый main.dart.
-  static const String buildStamp = 'ШТАБ • БРАУЗЕР';
+  static const String buildStamp = 'SOS • ALERT';
   static const String buildTag = 'Связь • 26 КП • команды из базы';
 
   /// Мастер-PIN главного судьи (доступ ко всем КП)
