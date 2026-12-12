@@ -69,13 +69,14 @@ jobs:
           screens = ['map_screen.dart', 'table_screen.dart', 'bars_screen.dart',
                      'judge_screen.dart', 'rider_screen.dart', 'settings_screen.dart',
                      'cp_editor.dart', 'team_editor.dart', 'analytics_screen.dart',
-                     'my_team_screen.dart', 'login_screen.dart']
+                     'my_team_screen.dart', 'results_print_screen.dart', 'login_screen.dart']
           screen_markers = {
               'map_screen.dart': '_clearSosFor',
               'rider_screen.dart': 'memberIndex',
               'team_editor.dart': 'Категория награждения',
               'analytics_screen.dart': 'ИТОГИ ПО ЗАЧЁТАМ',
               'login_screen.dart': 'loginAs',
+              'results_print_screen.dart': 'Printing.layoutPdf',
           }
           for f in screens:
               targets['lib/screens/' + f] = (f, screen_markers.get(f))
@@ -135,22 +136,23 @@ jobs:
             'pubspec.yaml': ['version:', 'assets/common/', 'assets/offline_map/', 'assets/offline_topography/'],
             'lib/main.dart': ['config.dart', 'LoginScreen', 'AnalyticsScreen', 'MyTeamScreen'],
             'lib/config.dart': ['appVersion', 'cpPins', 'supabaseUrl'],
-            'lib/models/models.dart': ['enum MapLayerType', 'String get title', 'stopMin', 'startNumber', 'String cat'],
+            'lib/models/models.dart': ['enum MapLayerType', 'String get title', 'stopMin', 'startNumber', 'String cat', 'withdrawalCpId'], 
             'lib/data/toke_data.dart': ['totalKm', 'static final List<Checkpoint> checkpoints'],
             'lib/state/app_state.dart': ['remoteCpsCount', 'pullFromCloud', 'ackEvent', 'checkVisit', 'undoLastVisit', 'liveClockLabel', 'enum AppRole', 'TeamStats', 'bestLegOwners', 'ForegroundNotificationConfig', 'member_index', 'lastMemberFix', 'cat', 'fix_at', 'accuracy_m', 'speed_mps', 'heading_deg', 'altitude_m', 'resumeRiderIfNeeded', 'moscowNow', 'stampIso', 'zoneLooksWrong',
                                          'addCheckpoint', 'nextCp', 'startRiderTracking',
-                                         'sentCount', 'kmFor', 'addTeam'],
-            'lib/screens/map_screen.dart': ['kTileSources', 'fallbackUrl', 'teamMemberTracks'],
+                                         'sentCount', 'kmFor', 'addTeam', 'markTeamWithdrawal', 'statusLabel', 'withdrawal_cp_id', "'kind': 7", 'startRace', 'markTeamStarted', 'teamStartTimes', "'kind': 8", "'kind': 9", 'toke_remember_login', 'rememberLogin', 'markLoggedIn({bool? remember})', 'sendStaffNotice', 'acknowledgeStaffNotice', 'noticeAckCount', "'kind': 10", "'kind': 11", 'toke_sos_alert_baseline_id', 'SystemSound.play(SystemSoundType.alert)'],  
+            'lib/screens/map_screen.dart': ['kTileSources', 'fallbackUrl', 'teamMemberTracks', 'statusLabel'],
+            'lib/screens/results_print_screen.dart': ['state.kmFor(team)', 'state.statusLabel(team)'], 
             'lib/screens/settings_screen.dart': ['remoteTeamsCount', 'pushDirectories', 'liveMode'],
-            'lib/screens/judge_screen.dart': ['activeCpTimers', 'clearLog', 'ПРИХОД'],
-            'lib/screens/rider_screen.dart': ['startRiderTracking', 'memberIndex', 'compact: true', 'SOS ПОДАН'],
-            'lib/screens/table_screen.dart': ['showTeamSheet'],
+            'lib/screens/judge_screen.dart': ['activeCpTimers', 'clearLog', 'ПРИХОД', '_actWithdrawal', 'СХОД С ДИСТАНЦИИ', 'Объявить старт для всех команд', 'Отметить старт команды', 'Системные сообщения гонщикам', 'Новое сообщение всем гонщикам'],   
+            'lib/screens/rider_screen.dart': ['startRiderTracking', 'memberIndex', '_buildSosControl', '_buildStaffNotices', 'compact: false', 'SOS ПОДАН', 'ПРИНЯЛ • ПОДТВЕРДИТЬ'],  
+            'lib/screens/table_screen.dart': ['showTeamSheet', 'state.statusLabel(t)'], 
             'lib/screens/bars_screen.dart': ['state.kmFor'],
             'lib/screens/cp_editor.dart': ['showCpSheet', 'deleteCheckpoint'],
-            'lib/screens/team_editor.dart': ['showTeamSheet', 'updateTeam', 'Категория награждения', 'ровно двух участников'],
+            'lib/screens/team_editor.dart': ['showTeamSheet', 'updateTeam', 'Категория награждения', 'ровно двух участников', 'markTeamWithdrawal', 'markTeamStarted'],  
             'lib/screens/analytics_screen.dart': ['TeamStats', 'legsOf', 'bestLegOwners', 'ИТОГИ ПО ЗАЧЁТАМ', 'СРАВНИТЬ ЗАЧЁТЫ'],
             'lib/screens/my_team_screen.dart': ['myTeam', 'nextCp'],
-            'lib/screens/login_screen.dart': ['loginAs', 'AppRole.spectator', 'без пароля'],
+            'lib/screens/login_screen.dart': ['loginAs', 'AppRole.spectator', 'без пароля', 'Запомнить вход на этом устройстве', 'widget.state.rememberLogin'], 
           }
           bad = []
           for f, marks in checks.items():
@@ -181,9 +183,9 @@ jobs:
           tile_files = [p for d in tile_dirs if d.exists()
                         for p in d.rglob('*.png') if p.is_file()]
           tile_bytes = sum(p.stat().st_size for p in tile_files)
-          if len(tile_files) < 2900:
+          if len(tile_files) < 10000:
               bad.append(('assets/offline_map + assets/offline_topography',
-                          f'найдено {len(tile_files)} PNG-тайлов; требуется не менее 2900. '
+                          f'найдено {len(tile_files)} PNG-тайлов; требуется не менее 10000. '
                           'Добавьте обе папки assets целиком в GitHub.'))
           else:
               print(f'OK   офлайн-карты: {len(tile_files)} PNG, {tile_bytes / 1024 / 1024:.1f} MiB')
@@ -220,19 +222,23 @@ jobs:
           # Эти строки есть только в актуальной версии. Если их нет, файл
           # старый и сборка упадёт на компиляции — скажем об этом заранее.
           feats = {
-            'lib/config.dart': ['staffPassword', 'riderPassword', 'speedReviewThreshold', 'buildStamp'],
+            'lib/config.dart': ['staffPassword', 'riderPassword', 'speedReviewThreshold', 'buildStamp', 'riderFastIntervalSeconds'],
             'lib/state/app_state.dart': ['Future<String?> loginAs', 'Future<void> logout()', 'Future<void> clearSos',
                                          'MapLayerType mapLayer', 'MapLayerType.offlineRoads', 'setMapLayer(MapLayerType layer)', 'suspiciousLegs',
                                          'bool get needsLogin', 'bool hasFreshFix',
-                                         'lastFixAt', 'sendRiderComment', 'riderDistanceKm', "'kind': 6"],
-            'lib/main.dart': ['LoginScreen', 'Выход', 'Future<void> _logout()', 'RiderScreen(state: state)'],
+                                         'lastFixAt', 'sendRiderComment', 'riderDistanceKm', "'kind': 6", "'kind': 7", "'kind': 8", "'kind': 9", "'kind': 10", "'kind': 11", 'withdrawalCpId', 'Future<bool> markTeamWithdrawal', 'Future<bool> startRace()', 'Future<bool> markTeamStarted', 'Future<String?> sendStaffNotice', 'acknowledgeStaffNotice', 'startWindow', 'toke_remember_login', 'rememberLogin', 'statusLabel'],   
+            'lib/main.dart': ['LoginScreen', 'Выход', 'Future<void> _logout()', 'RiderScreen(state: state)', 'ResultsPrintScreen(state: state)', 'label: "Печать"'],
+            'lib/screens/results_print_screen.dart': ['Printing.layoutPdf', 'Printing.sharePdf', 'Excel.createExcel()', "'Отметки КП'", 'Главный судья', 'state.statusLabel(team)', 'state.kmFor(team)'],
+            'lib/screens/judge_screen.dart': ['clearSos', '_actWithdrawal', 'markTeamWithdrawal', 'СХОД С ДИСТАНЦИИ', 'Объявить старт для всех команд', 'Отметить старт команды', '_actStart', 'Системные сообщения гонщикам', 'Новое сообщение всем гонщикам'], 
+            'lib/screens/team_editor.dart': ['markTeamWithdrawal', 'markTeamStarted', 'state.raceStartLabel', 'state.statusLabel(t)'],
+
+
             'lib/screens/map_screen.dart': ['кнопка «помощь не нужна»', 'AppRole.staff &&',
                                            '_clearSosFor', 'hasFreshFix', 'нет данных',
-                                           'PopupMenuButton<MapLayerType>', 'setMapLayer', 'AssetTileProvider()', 'assets/offline_map/{z}/{x}/{y}.png', 'assets/offline_topography/{z}/{x}/{y}.png'],
-            'lib/screens/rider_screen.dart': ['_HoldToSosButton', 'SOS ПОДАН', 'Пройдено по GPS', 'Добавить комментарий штабу'],
+                                           'PopupMenuButton<MapLayerType>', 'setMapLayer', 'AssetTileProvider()', 'assets/offline_map/{z}/{x}/{y}.png', 'assets/offline_topography/{z}/{x}/{y}.png', '_scheduleRiderFollow', '_centerOnRider', 'onPositionChanged: _onPositionChanged', 'maxNativeZoom: 14', 'maxNativeZoom: 13', 'statusLabel', "if (state.role == AppRole.rider)", "if (state.role == AppRole.staff)"],
+            'lib/screens/rider_screen.dart': ['_HoldToSosButton', '_buildSosControl', '_buildStaffNotices', 'SOS ПОДАН', 'ПРИНЯЛ • ПОДТВЕРДИТЬ', 'Пройдено по GPS', 'Добавить комментарий штабу'], 
             'lib/screens/settings_screen.dart': ['kind == 5', 'acked=true'],
-            'lib/screens/judge_screen.dart': ['clearSos'],
-            'lib/screens/login_screen.dart': ['loginAs', 'без пароля'],
+            'lib/screens/login_screen.dart': ['loginAs', 'без пароля', 'Запомнить вход на этом устройстве', 'widget.state.rememberLogin'], 
           }
           print('\n== сверка версии файлов ==')
           stale = []
@@ -256,7 +262,7 @@ jobs:
                   print('  ✗ ' + f + '  ->  ' + why)
               print('-' * 70)
               print('Исправьте устаревшие файлы по путям, перечисленным выше.')
-              print('Для текущей версии распакуйте TOKE_GitHub_1.9.7_28_rider-test.zip в корень')
+              print('Для текущей версии распакуйте TOKE_GitHub_1.9.9_37_sos-alert-top-staff-notices-remember-login_start-window_offline-hd.zip в корень')
               print('репозитория с заменой совпадающих файлов и повторите запуск workflow.')
               print('=' * 70)
               sys.exit(1)
@@ -344,37 +350,77 @@ jobs:
           echo "== applicationId =="
           sed -i 's/applicationId "com.example.toke_app"/applicationId "ru.transonego.toke"/' android/app/build.gradle || true
 
-      - name: Maven Central mirror для защиты от HTTP 429
+      - name: Maven Central mirror во всех Gradle проектах и Flutter-плагинах
         run: |
           python3 - <<'PY'
-          import pathlib
-          mirror = "maven { url 'https://maven-central.storage-download.googleapis.com/maven2' }"
-          for p in pathlib.Path('android').rglob('*'):
-              if p.name not in ('build.gradle', 'settings.gradle') or not p.is_file():
-                  continue
+          import os, pathlib, shutil
+
+          mirror_url = 'https://maven-central.storage-download.googleapis.com/maven2/'
+          groovy_mirror = "maven { url '" + mirror_url + "' }"
+          kotlin_mirror = 'maven("' + mirror_url + '")'
+
+          def patch_groovy(p):
               text = p.read_text(encoding='utf-8', errors='ignore')
-              if 'mavenCentral()' in text and mirror not in text:
-                  text = text.replace('mavenCentral()', mirror + '\n            mavenCentral()')
-                  p.write_text(text)
-                  print('Зеркало Maven Central добавлено:', p)
-          PY
-          FLUTTER_ROOT="$(dirname "$(dirname "$(command -v flutter)")")"
-          FLUTTER_SETTINGS="$FLUTTER_ROOT/packages/flutter_tools/gradle/settings.gradle.kts"
-          python3 - "$FLUTTER_SETTINGS" <<'PY'
-          import pathlib, sys
-          p = pathlib.Path(sys.argv[1])
-          if not p.is_file():
-              raise SystemExit(f'Не найден Gradle settings Flutter SDK: {p}')
-          text = p.read_text(encoding='utf-8')
-          mirror = 'maven("https://maven-central.storage-download.googleapis.com/maven2/")'
-          if mirror not in text:
               if 'mavenCentral()' not in text:
-                  raise SystemExit(f'В {p} не найдена точка подключения Maven Central')
-              text = text.replace('mavenCentral()', mirror + '\n        mavenCentral()', 1)
-              p.write_text(text, encoding='utf-8')
-              print('Зеркало добавлено в Gradle Flutter SDK:', p)
+                  return False
+              text = text.replace('mavenCentral()', groovy_mirror)
+              lines, seen = [], False
+              for line in text.splitlines():
+                  if mirror_url in line:
+                      if seen:
+                          continue
+                      seen = True
+                  lines.append(line)
+              p.write_text(chr(10).join(lines) + chr(10), encoding='utf-8')
+              print('Maven Central перенаправлен на зеркало:', p)
+              return True
+
+          for p in pathlib.Path('android').rglob('*'):
+              if p.is_file() and p.name in ('build.gradle', 'settings.gradle'):
+                  patch_groovy(p)
+
+          # Gradle buildscript Flutter-плагинов разрешаются отдельно от android/.
+          cache_roots = []
+          if os.environ.get('PUB_CACHE'):
+              cache_roots.append(pathlib.Path(os.environ['PUB_CACHE']))
+          cache_roots.append(pathlib.Path.home() / '.pub-cache')
+          seen_paths = set()
+          geolocator_builds = []
+          for cache in cache_roots:
+              if not cache.exists():
+                  continue
+              for p in cache.glob('hosted/*/*/android/build.gradle'):
+                  if p.resolve() in seen_paths:
+                      continue
+                  seen_paths.add(p.resolve())
+                  patch_groovy(p)
+                  if any(part.startswith('geolocator_android-') for part in p.parts):
+                      geolocator_builds.append(p)
+          if not geolocator_builds:
+              raise SystemExit('Не найден android/build.gradle пакета geolocator_android в pub cache')
+          for p in geolocator_builds:
+              text = p.read_text(encoding='utf-8', errors='ignore')
+              if 'mavenCentral()' in text or mirror_url not in text:
+                  raise SystemExit(f'Зеркало не применено к geolocator_android: {p}')
+          print('Проверено Gradle-файлов Flutter-плагинов:', len(seen_paths))
+          print('Проверен geolocator_android:', *geolocator_builds)
+
+          flutter_root = pathlib.Path(os.environ['FLUTTER_ROOT']) if os.environ.get('FLUTTER_ROOT') else None
+          if flutter_root is None:
+              flutter_bin = pathlib.Path(shutil.which('flutter')).resolve()
+              flutter_root = flutter_bin.parent.parent
+          flutter_settings = flutter_root / 'packages/flutter_tools/gradle/settings.gradle.kts'
+          if not flutter_settings.is_file():
+              raise SystemExit(f'Не найден Gradle settings Flutter SDK: {flutter_settings}')
+          text = flutter_settings.read_text(encoding='utf-8')
+          if 'mavenCentral()' in text:
+              text = text.replace('mavenCentral()', kotlin_mirror)
+              flutter_settings.write_text(text, encoding='utf-8')
+              print('Maven Central перенаправлен в Flutter SDK:', flutter_settings)
+          elif mirror_url in text:
+              print('Зеркало уже настроено в Flutter SDK:', flutter_settings)
           else:
-              print('Зеркало уже есть в Gradle Flutter SDK:', p)
+              raise SystemExit(f'В {flutter_settings} не найдена точка Maven Central')
           PY
 
       - name: Сборка APK (повтор только при HTTP 429)
@@ -411,7 +457,7 @@ jobs:
           APK=build/app/outputs/flutter-apk/app-release.apk
           PACKED_TILE_COUNT=$(unzip -Z1 "$APK" | grep -E -c '^assets/flutter_assets/assets/offline_(map|topography)/.*\.png$' || true)
           echo "Офлайн-тайлов внутри APK: $PACKED_TILE_COUNT"
-          if [ "$PACKED_TILE_COUNT" -lt 2900 ]; then
+          if [ "$PACKED_TILE_COUNT" -lt 10000 ]; then
             echo "ОШИБКА: тайлы есть в исходниках, но не упакованы в APK. Проверьте flutter.assets в pubspec.yaml."
             exit 1
           fi
@@ -428,7 +474,7 @@ jobs:
             echo "версия:     $VER"
             echo "отпечаток:  $STAMP"
             echo "офлайн-карты в исходниках: $TILE_COUNT PNG, $TILE_SIZE"
-            echo "офлайн-карты внутри APK: $APK_TILE_COUNT PNG (должно быть не меньше 2900)"
+            echo "офлайн-карты внутри APK: $APK_TILE_COUNT PNG (должно быть не меньше 10000)"
             echo "ролей в main: $ROLES (должно быть больше 10)"
             echo ""
             echo "Проверка на телефоне: в шапке должно быть"
