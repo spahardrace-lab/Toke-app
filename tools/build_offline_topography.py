@@ -4,7 +4,7 @@
 The source is public CC BY 4.0 data served as Cloud-Optimized GeoTIFFs by the
 Polar Geospatial Center. This script reads only the COG byte ranges covering the
 route area through GDAL /vsicurl; it does not download the multi-gigabyte source
-tiles in full. Output is aligned to the TOKE OSM tile matrix at z7-z12.
+tiles in full. This base renderer builds z7-z12; use build_offline_topography_high_zoom.py to extend the bundled terrain coverage to z13.
 
 Requires rasterio, numpy, contourpy and Pillow.
 """
