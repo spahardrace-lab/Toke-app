@@ -44,6 +44,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (res != null) await state.setSteward(res);
   }
 
+  Future<void> _restoreBackup(BuildContext context) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Восстановить ведомость?'),
+        content: const Text(
+            'Текущие отметки, сходы и статусы будут заменены последней копией из базы.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Отмена')),
+          ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Восстановить')),
+        ],
+      ),
+    );
+    if (ok != true || !context.mounted) return;
+    final err = await widget.state.restoreVisitsBackup();
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(err ?? 'Ведомость восстановлена из бэкапа')));
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = widget.state;
@@ -422,6 +446,69 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       label: const Text("Проверить связь с базой"),
                     ),
                   ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          // ─────────── отметки и бэкап ведомости ───────────
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Отметки и ведомость',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    title: const Text('Звук и вибро при отметке'),
+                    subtitle:
+                        const Text('Щелчок подтверждает запись прихода/ухода'),
+                    value: state.markFeedbackEnabled,
+                    onChanged: state.setMarkFeedback,
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    title: const Text('Авто-бэкап ведомости'),
+                    subtitle: const Text(
+                        'После отметок копия уходит в базу (не чаще раза в минуту)'),
+                    value: state.backupEnabled,
+                    onChanged: state.setBackupEnabled,
+                  ),
+                  Text(
+                    state.lastBackupAt == null
+                        ? 'Последний бэкап: ещё не делался'
+                        : 'Последний бэкап: ${_hms(state.lastBackupAt!)}',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () async {
+                          final err = await state.backupVisitsNow();
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                              content: Text(
+                                  err ?? 'Бэкап ведомости записан в базу')));
+                        },
+                        icon: const Icon(Icons.save_alt, size: 18),
+                        label: const Text('Бэкап сейчас'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () => _restoreBackup(context),
+                        icon: const Icon(Icons.settings_backup_restore,
+                            size: 18),
+                        label: const Text('Восстановить'),
+                      ),
+                    ),
+                  ]),
                 ],
               ),
             ),

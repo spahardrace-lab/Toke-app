@@ -1,4 +1,8 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
+import 'package:share_plus/share_plus.dart';
 import '../data/race_sheet.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
@@ -40,6 +44,85 @@ class _TableScreenState extends State<TableScreen> {
     return list;
   }
 
+  /// Момент из метки вида «дд.мм чч:мм(:сс)» или «чч:мм».
+  DateTime? _csvStamp(String s) {
+    final tm =
+        RegExp(r'(\d{2}):(\d{2})(?::(\d{2}))?').firstMatch(s);
+    if (tm == null) return null;
+    final h = int.parse(tm.group(1)!);
+    final mi = int.parse(tm.group(2)!);
+    final se = int.parse(tm.group(3) ?? '0');
+    final dm = RegExp(r'^(\d{2})\.(\d{2})').firstMatch(s.trim());
+    if (dm != null) {
+      return DateTime(2000, int.parse(dm.group(2)!), int.parse(dm.group(1)!),
+          h, mi, se);
+    }
+    return DateTime(2000, 1, 1, h, mi, se);
+  }
+
+  /// Ведомость в CSV (точка с запятой — Excel открывает без настроек).
+  Future<void> _exportCsv() async {
+    String esc(String s) => '"${s.replaceAll('"', '""')}"';
+    final b = StringBuffer('\uFEFF');
+    b.writeln('Команда;№;КП;Приход;Уход;Минуты;Правка;Комментарий;Сход');
+    var rows = 0;
+    for (final t in state.teams) {
+      final visits = [...t.visits]
+        ..sort((a, c) {
+          final ia = state.checkpoints.indexWhere((x) => x.id == a.cpId);
+          final ic = state.checkpoints.indexWhere((x) => x.id == c.cpId);
+          return ia.compareTo(ic);
+        });
+      for (final v in visits) {
+        final idx = state.checkpoints.indexWhere((x) => x.id == v.cpId);
+        final cpName =
+            idx >= 0 ? state.checkpoints[idx].name : 'КП ${v.cpId}';
+        var mins = '';
+        final a = _csvStamp(v.arrival ?? '');
+        final d = _csvStamp(v.departure ?? '');
+        if (a != null && d != null) {
+          var dd = d;
+          if (dd.isBefore(a)) dd = dd.add(const Duration(days: 1));
+          mins = dd.difference(a).inMinutes.toString();
+        }
+        b.writeln([
+          esc(t.title),
+          '${t.startNumber}',
+          esc(cpName),
+          esc(v.arrival ?? ''),
+          esc(v.departure ?? ''),
+          mins,
+          (v.arrivalManual || v.departureManual) ? 'ручная' : '',
+          esc(v.comment ?? ''),
+          (t.withdrawalCpId == v.cpId) ? 'сход' : '',
+        ].join(';'));
+        rows++;
+      }
+    }
+    if (rows == 0) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Отметок пока нет — экспортировать нечего.')));
+      return;
+    }
+    final now = state.moscowNow;
+    final date =
+        '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    try {
+      await Share.shareXFiles(
+        [
+          XFile.fromData(Uint8List.fromList(utf8.encode(b.toString())),
+              mimeType: 'text/csv', name: 'toke_vedomost_$date.csv'),
+        ],
+        subject: 'Ведомость ТОКЕ за $date',
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Не удалось отправить CSV: $e')));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
@@ -65,6 +148,12 @@ class _TableScreenState extends State<TableScreen> {
                               : ""),
                       style: const TextStyle(fontSize: 12.5)),
                 ),
+                if (state.canEdit)
+                  IconButton(
+                    tooltip: 'Ведомость в файл (CSV)',
+                    onPressed: _exportCsv,
+                    icon: const Icon(Icons.save_alt, size: 20),
+                  ),
                 if (state.selectedTeamIds.isNotEmpty)
                   TextButton(
                       onPressed: state.clearTeamFilter,

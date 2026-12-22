@@ -315,6 +315,14 @@ class AppState extends ChangeNotifier {
   /// Активные таймеры на КП: ключ "cpId_teamId" -> время прихода
   Map<String, DateTime> activeCpTimers = {};
 
+  // ── отклик на отметку и авто-бэкап ведомости ──
+  /// Системный щелчок + вибро после успешной отметки (можно выключить).
+  bool markFeedbackEnabled = true;
+  /// Авто-бэкап ведомости в Supabase (событие kind=13) после отметок.
+  bool backupEnabled = true;
+  DateTime? lastBackupAt;
+  DateTime? _lastBackupAttempt;
+
   /// GPS-трекер гонщика (переживает уход со вкладки)
   bool riderTracking = false;
   double? riderLastLat;
@@ -404,6 +412,11 @@ class AppState extends ChangeNotifier {
         teamStartTimes.addAll(decoded.map((id, value) => MapEntry(
             id, DateTime.tryParse(value.toString())?.toUtc() ?? DateTime.now().toUtc())));
       }
+
+      final savedFeedback = prefs.getBool('toke_mark_feedback');
+      if (savedFeedback != null) markFeedbackEnabled = savedFeedback;
+      final savedBackup = prefs.getBool('toke_backup_visits');
+      if (savedBackup != null) backupEnabled = savedBackup;
 
       final rawQueue = prefs.getString('toke_pending_queue');
       if (rawQueue != null) {
@@ -1150,6 +1163,8 @@ class AppState extends ChangeNotifier {
       t.status = "Финиш ✅";
     }
 
+    _markFeedback();
+    _maybeAutoBackup();
     lastRecordInfo = "$now — ${t.title}, КП ${c.name}: "
         "${isArrival ? 'приход' : 'уход'}$who";
     logEntries.insert(0,
@@ -1284,6 +1299,8 @@ class AppState extends ChangeNotifier {
     }
     final who =
         stewardName.trim().isEmpty ? '' : ' • ${stewardName.trim()}';
+    _markFeedback();
+    _maybeAutoBackup();
     lastRecordInfo =
         '$label — ${team.title}, КП ${cp.name}: ${isArrival ? 'приход' : 'уход'} (вручную)$who';
     logEntries.insert(
@@ -1735,6 +1752,8 @@ class AppState extends ChangeNotifier {
       team.progress = startIndex.toDouble();
     }
     if (!team.status.contains('SOS')) team.status = 'На дистанции';
+    _markFeedback();
+    _maybeAutoBackup();
     lastRecordInfo = '$label — ${team.title}: СТАРТ с КП ${cp.shortName}';
     logEntries.insert(0, lastRecordInfo!);
     _trimLog();
@@ -1783,6 +1802,8 @@ class AppState extends ChangeNotifier {
       if (!team.visits.contains(visit)) team.visits.add(visit);
       visit.departure = label;
     }
+    _markFeedback();
+    _maybeAutoBackup();
     lastRecordInfo = '$label — ${team.title}: старт поправлен (вручную)';
     logEntries.insert(0, lastRecordInfo!);
     _trimLog();
@@ -2745,6 +2766,152 @@ class AppState extends ChangeNotifier {
             headers: _supabaseHeaders(json: true),
             body: jsonEncode(body),
           ));
+
+  // ═══════════ отклик на отметку ═══════════
+
+  /// Успешная отметка: системный щелчок и вибро. Без пакетов — только
+  /// platform-каналы, в тестах возвращается null и ничего не ломает.
+  Future<void> _markFeedback() async {
+    if (!markFeedbackEnabled) return;
+    try {
+      // await обязателен: без него ошибка «нет Binding» в чистых dart-тестах
+      // уходит в unhandled Future и роняет тест.
+      await SystemSound.play(SystemSoundType.click);
+      await HapticFeedback.mediumImpact();
+    } catch (_) {}
+  }
+
+  Future<void> setMarkFeedback(bool v) async {
+    markFeedbackEnabled = v;
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('toke_mark_feedback', v);
+    } catch (_) {}
+  }
+
+  // ═══════════ авто-бэкап ведомости ═══════════
+
+  /// После каждой успешной отметки (не чаще раза в минуту) копия ведомости
+  /// уходит в Supabase отдельным событием kind=13. Таймеров нет — чтобы
+  /// не висеть в тестах; throttle по времени.
+  void _maybeAutoBackup() {
+    if (!backupEnabled) return;
+    if (!AppConfig.isOnlineEnabled || !onlineOverride) return;
+    final now = DateTime.now();
+    if (_lastBackupAttempt != null &&
+        now.difference(_lastBackupAttempt!) < const Duration(seconds: 60)) {
+      return;
+    }
+    _lastBackupAttempt = now;
+    // намеренно без await: ошибки ловятся внутри backupVisitsNow
+    backupVisitsNow();
+  }
+
+  Future<void> setBackupEnabled(bool v) async {
+    backupEnabled = v;
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('toke_backup_visits', v);
+    } catch (_) {}
+  }
+
+  String _visitsBackupJson() => jsonEncode({
+        'saved_at': stampIso,
+        'steward': stewardName,
+        'teams': [
+          for (final t in teams)
+            {
+              'id': t.id,
+              'status': t.status,
+              'progress': t.progress,
+              'withdrawal_cp': t.withdrawalCpId,
+              'withdrawal_time': t.withdrawalTime,
+              'visits': [for (final v in t.visits) v.toJson()],
+            },
+        ],
+      });
+
+  /// Записать копию ведомости в базу. null = успех, иначе текст отказа.
+  Future<String?> backupVisitsNow() async {
+    if (!AppConfig.isOnlineEnabled || !onlineOverride) {
+      return 'нет связи с базой — бэкап не сделан';
+    }
+    try {
+      final del = await _sendWithRetry(() => http.delete(
+            Uri.parse('$_eventsUrl?team_id=eq.__backup__&kind=eq.13'),
+            headers: _supabaseHeaders(),
+          ));
+      if (del == null || del.statusCode >= 300) {
+        return 'бэкап не записался (старую копию не стёрло)';
+      }
+      final res = await _post(_eventsUrl, {
+        'team_id': '__backup__',
+        'kind': 13,
+        'time_label': 'автобэкап ведомости',
+        'comment': _visitsBackupJson(),
+        'created_at': stampIso,
+      });
+      if (res == null || res.statusCode < 200 || res.statusCode >= 300) {
+        return 'бэкап не записался${res == null ? '' : ' (HTTP ${res.statusCode})'}';
+      }
+      lastBackupAt = DateTime.now();
+      notifyListeners();
+      return null;
+    } catch (e) {
+      return 'бэкап не записался: $e';
+    }
+  }
+
+  /// Вернуть ведомость из последней копии в базе. null = успех.
+  Future<String?> restoreVisitsBackup() async {
+    if (!AppConfig.isOnlineEnabled || !onlineOverride) {
+      return 'нет связи с базой';
+    }
+    try {
+      final res = await _get('$_eventsUrl'
+          '?team_id=eq.__backup__&kind=eq.13&order=created_at.desc&limit=1');
+      if (res == null || res.statusCode < 200 || res.statusCode >= 300) {
+        return 'бэкап не прочитался';
+      }
+      final List rows = jsonDecode(res.body);
+      if (rows.isEmpty) return 'бэкапа в базе ещё нет';
+      final comment = (rows.first['comment'] ?? '').toString();
+      final data = jsonDecode(comment) as Map<String, dynamic>;
+      final list =
+          (data['teams'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+      var n = 0;
+      for (final row in list) {
+        final id = row['id']?.toString();
+        Team? found;
+        for (final x in teams) {
+          if (x.id == id) found = x;
+        }
+        final t = found;
+        if (t == null) continue;
+        t.visits.clear();
+        final vs =
+            (row['visits'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+        for (final v in vs) {
+          t.visits.add(Visit.fromJson(v));
+          n++;
+        }
+        t.withdrawalCpId = (row['withdrawal_cp'] as num?)?.toInt();
+        t.withdrawalTime = row['withdrawal_time']?.toString();
+        if (row['status'] != null) t.status = row['status'].toString();
+        if (row['progress'] != null) {
+          t.progress = (row['progress'] as num).toDouble();
+        }
+      }
+      await _saveLocal();
+      notifyListeners();
+      if (n == 0) return 'в бэкапе нет отметок';
+      return null;
+    } catch (e) {
+      return 'восстановление не удалось: $e';
+    }
+  }
 
   /// Стирание GPS-трека команды из базы. Без ответа сервера локальные
   /// данные не трогаем — иначе «после отвязки линия осталась».
