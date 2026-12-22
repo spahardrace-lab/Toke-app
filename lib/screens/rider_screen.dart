@@ -1,4 +1,8 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config.dart';
 import '../state/app_state.dart';
@@ -111,6 +115,41 @@ class _RiderScreenState extends State<RiderScreen> {
   }
 
   @override
+  Future<void> _exportMyGpx(BuildContext context, AppState state) async {
+    final id = teamId;
+    if (id == null) return;
+    final team = state.teams.where((t) => t.id == id).toList();
+    if (team.isEmpty) return;
+    final now = state.moscowNow;
+    final day = DateTime(now.year, now.month, now.day);
+    try {
+      final result = await state.exportDailyTrackGpx(team.first, day,
+          onlyMember: memberIndex);
+      if (!context.mounted) return;
+      if (result.pointCount == 0) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('За выбранный день GPS-точек не найдено.')));
+        return;
+      }
+      final date = '${day.year.toString().padLeft(4, '0')}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}';
+      final filename = 'toke_my_track_$date.gpx';
+      await Share.shareXFiles(
+        [XFile.fromData(Uint8List.fromList(utf8.encode(result.gpx)),
+            mimeType: 'application/gpx+xml', name: filename)],
+        subject: 'GPS-трек за $date',
+      );
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(
+              'Трек в GPX: ${result.pointCount} точек, ${result.kilometers.toStringAsFixed(2)} км.'),
+          duration: const Duration(seconds: 5)));
+    } catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Не удалось экспортировать GPX: $e')));
+    }
+  }
+
   Widget build(BuildContext context) {
     final state = widget.state;
     return AnimatedBuilder(
@@ -327,6 +366,13 @@ class _RiderScreenState extends State<RiderScreen> {
               label: const Text("Сообщить штабу"),
             ),
             const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed:
+                  teamId == null ? null : () => _exportMyGpx(context, state),
+              icon: const Icon(Icons.download_outlined),
+              label: const Text("Скачать мой трек за день (GPX)"),
+            ),
+            const SizedBox(height: 8),
             const Text(
               "Без сети точки и сообщения копятся в очереди и уходят сами, "
               "как только появится связь.",
@@ -366,7 +412,8 @@ class _RiderScreenState extends State<RiderScreen> {
                                     fontSize: 13)),
                             Text(
                                 "У${memberIndex + 1} • ${state.riderPoints} т. • "
-                                "${state.riderDistanceKm.toStringAsFixed(2)} км",
+                                "${state.riderDistanceKm.toStringAsFixed(2)} км"
+                                "${state.riderPaused && !tracking ? " • Запись на паузе" : ""}",
                                 style: const TextStyle(
                                     fontSize: 11, color: Colors.black54)),
                           ],
@@ -399,14 +446,16 @@ class _RiderScreenState extends State<RiderScreen> {
                               // авто-возобновления не будет).
                               state.pauseRiderTracking();
                               setState(() => message =
-                                  "Трекер на паузе (точек: ${state.riderPoints})");
+                                  "Трекер поставлен на паузу (точек: ${state.riderPoints})");
                             }
                           : null,
                       icon: Icon(tracking ? Icons.stop : Icons.play_arrow),
                       label: Text(
                           tracking
-                              ? "Остановить • удерживать 2 с"
-                              : "Запустить GPS-трекер",
+                              ? "Остановить трекер • удерживать 2 с"
+                              : (state.riderPaused && !tracking)
+                                  ? "Вернуть запись (продолжить)"
+                                  : "Запустить GPS-трекер",
                           style: const TextStyle(
                               fontWeight: FontWeight.bold, fontSize: 13)),
                     ),

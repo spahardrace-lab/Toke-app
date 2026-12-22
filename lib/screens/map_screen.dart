@@ -501,7 +501,7 @@ class _MapScreenState extends State<MapScreen> {
                       child: ElevatedButton.icon(
                         onPressed: () => _exportDailyTrack(context),
                         icon: const Icon(Icons.file_download_outlined, size: 18),
-                        label: const Text('Экспорт GPX'),
+                        label: const Text('Экспорт GPX за день'),
                       ),
                     ),
                   ]),
@@ -522,7 +522,7 @@ class _MapScreenState extends State<MapScreen> {
                         child: ElevatedButton.icon(
                           onPressed: () => _exportDailyTrack(context),
                           icon: const Icon(Icons.file_download_outlined, size: 18),
-                          label: const Text('Экспорт GPX'),
+                          label: const Text('Экспорт GPX за день'),
                         ),
                       ),
                     ],

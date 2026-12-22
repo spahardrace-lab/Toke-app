@@ -1191,8 +1191,13 @@ class AppState extends ChangeNotifier {
     }
     final t = _parseTimeOnly(s);
     if (t == null) return null;
-    return DateTime.utc(now.year, now.month, now.day, t.$1, t.$2, t.$3)
-        .subtract(const Duration(hours: 3));
+    final wall = DateTime.utc(now.year, now.month, now.day, t.$1, t.$2, t.$3);
+    // После полуночи введённое «23:46» означает ВЧЕРА, а не сегодняшний
+    // вечер (иначе ручная правка в00:xx уходит в будущее на сутки).
+    final adjusted = wall.difference(now) > const Duration(hours: 18)
+        ? wall.subtract(const Duration(days: 1))
+        : wall;
+    return adjusted.subtract(const Duration(hours: 3));
   }
 
   (int, int, int)? _parseTimeOnly(String s) {
@@ -1254,9 +1259,9 @@ class AppState extends ChangeNotifier {
     if (timeLabel.contains('.')) {
       label = timeLabel.trim();
     } else {
-      final d = moscowNow;
+      final msk = parsed.add(const Duration(hours: 3));
       label =
-          '${d.day.toString().padLeft(2, '0')}.${d.month.toString().padLeft(2, '0')} '
+          '${msk.day.toString().padLeft(2, '0')}.${msk.month.toString().padLeft(2, '0')} '
           '${timeLabel.trim()}';
     }
     if (isArrival) {
@@ -2785,7 +2790,8 @@ class AppState extends ChangeNotifier {
 
   /// Запрашивает только GPS-точки команды за выбранный московский день и
   /// строит GPX с отдельным сегментом для каждого member_index.
-  Future<DailyTrackExport> exportDailyTrackGpx(Team team, DateTime day) async {
+  Future<DailyTrackExport> exportDailyTrackGpx(Team team, DateTime day,
+      {int? onlyMember}) async {
     if (!AppConfig.isOnlineEnabled) {
       throw StateError('Экспорт дневного трека требует подключения к Supabase.');
     }
@@ -2827,6 +2833,9 @@ class AppState extends ChangeNotifier {
       if (lat == null || lng == null) continue;
       final member = (row['member_index'] as num?)?.toInt() ?? 0;
       grouped.putIfAbsent(member, () => []).add(row);
+    }
+    if (onlyMember != null) {
+      grouped.removeWhere((member, _) => member != onlyMember);
     }
     final distances = <int, double>{};
     int compareRows(Map<String, dynamic> a, Map<String, dynamic> b) {
