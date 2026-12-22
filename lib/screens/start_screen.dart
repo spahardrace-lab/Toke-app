@@ -26,6 +26,81 @@ class StartScreen extends StatelessWidget {
       ));
   }
 
+  Future<void> _correctStart(BuildContext context, String teamId) async {
+    final ctrl = TextEditingController();
+    var nowMode = false;
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: const Text('Поправить время старта'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Время старта: ${state.teamStartLabel(teamId)}',
+                style:
+                    const TextStyle(fontSize: 12.5, color: Colors.black54),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: ctrl,
+                autofocus: true,
+                decoration: const InputDecoration(
+                  labelText: 'Время',
+                  hintText: '14:35 или 15.12 14:35',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Wrap(spacing: 6, children: [
+                ChoiceChip(
+                  label: const Text('Время: сейчас'),
+                  selected: nowMode,
+                  onSelected: (_) => setDialogState(() {
+                    nowMode = true;
+                    ctrl.text = state.liveClockLabel;
+                  }),
+                ),
+                ChoiceChip(
+                  label: const Text('Время: вручную'),
+                  selected: !nowMode,
+                  onSelected: (_) => setDialogState(() => nowMode = false),
+                ),
+              ]),
+            ],
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('Отмена')),
+            ElevatedButton(
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: const Text('Сохранить')),
+          ],
+        ),
+      ),
+    );
+    final raw = ctrl.text;
+    ctrl.dispose();
+    if (saved != true || !context.mounted) return;
+    if (raw.trim().isEmpty) {
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(const SnackBar(content: Text('Время не изменено.')));
+      return;
+    }
+    final err = await state.correctTeamStart(teamId, raw.trim());
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(SnackBar(
+        content: Text(err ?? 'Время записано: ${raw.trim()}'),
+        duration: const Duration(seconds: 3),
+      ));
+  }
+
   Future<void> _declare(BuildContext context) async {
     final ok = await state.startRace();
     if (!context.mounted) return;
@@ -130,9 +205,12 @@ class StartScreen extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(width: 8),
-                      FilledButton(
-                        onPressed: () => _mark(context, t.id),
-                        child: const Text('Стартовала'),
+                      GestureDetector(
+                        onLongPress: () => _correctStart(context, t.id),
+                        child: FilledButton(
+                          onPressed: () => _mark(context, t.id),
+                          child: const Text('Стартовала'),
+                        ),
                       ),
                     ]),
                   ),

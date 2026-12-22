@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../data/race_sheet.dart';
+import '../models/models.dart';
 import '../state/app_state.dart';
 import 'cp_editor.dart';
 import 'team_editor.dart';
@@ -54,11 +55,14 @@ class _TableScreenState extends State<TableScreen> {
               child: Row(children: [
                 Expanded(
                   child: Text(
-                      state.role == AppRole.spectator || state.role == AppRole.rider
+                      (state.role == AppRole.spectator ||
+                              state.role == AppRole.rider
                           ? "Гонка • команд ${state.teams.length}\n"
-                              "Тап по строке — выделить команду на карте"
-                          : "Таблица отметок • команд ${state.teams.length}\n"
-                              "Тап по строке — выделить команду на карте",
+                          : "Таблица отметок • команд ${state.teams.length}\n") +
+                          "Тап по строке — выделить команду на карте" +
+                          (state.canEdit
+                              ? "\nДолгое нажатие по времени — исправить отметку"
+                              : ""),
                       style: const TextStyle(fontSize: 12.5)),
                 ),
                 if (state.selectedTeamIds.isNotEmpty)
@@ -185,7 +189,10 @@ class _TableScreenState extends State<TableScreen> {
     if (visits.isEmpty) return const Text("—");
     final v = visits.first;
     final done = v.departure != null;
-    return Container(
+    return GestureDetector(
+      onLongPress:
+          state.canEdit ? () => _timeSheet(team, cpId) : null,
+      child: Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
       decoration: BoxDecoration(
         color: done ? Colors.green.shade50 : Colors.orange.shade50,
@@ -201,7 +208,146 @@ class _TableScreenState extends State<TableScreen> {
                   fontWeight: FontWeight.bold,
                   color: done ? Colors.green.shade900 : Colors.orange.shade900)),
         ],
+        ),
       ),
     );
+  }
+
+  void _snack(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(SnackBar(
+        content: Text(msg),
+        duration: const Duration(seconds: 3),
+      ));
+  }
+
+  /// Долгое нажатие по ячейке времени: выбрать приход или уход для правки.
+  Future<void> _timeSheet(Team team, int cpId) async {
+    final visits = team.visits.where((v) => v.cpId == cpId).toList();
+    if (visits.isEmpty) return;
+    final v = visits.first;
+    final cpName = state.checkpoints
+        .where((c) => c.id == cpId)
+        .map((c) => c.shortName)
+        .join();
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+            child: Text(
+              'Исправить время\n${team.title} · КП $cpName',
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
+          ),
+          ListTile(
+            dense: true,
+            title: Text(
+              'Время записано: приход ${v.arrival ?? "—"} · '
+              'уход ${v.departure ?? "—"}',
+              style: const TextStyle(fontSize: 12.5),
+            ),
+          ),
+          ListTile(
+            leading: const Icon(Icons.schedule),
+            title: const Text('Исправить приход'),
+            onTap: () => Navigator.pop(sheetContext, 'arr'),
+          ),
+          ListTile(
+            leading: const Icon(Icons.edit),
+            title: const Text('Поставить / поправить уход'),
+            onTap: () => Navigator.pop(sheetContext, 'dep'),
+          ),
+        ]),
+      ),
+    );
+    if (action == null || !mounted) return;
+    await _editTimeDialog(team, cpId, isArrival: action == 'arr');
+  }
+
+  Future<void> _editTimeDialog(Team team, int cpId,
+      {required bool isArrival}) async {
+    final ctrl = TextEditingController();
+    var nowMode = false;
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: Text(isArrival
+              ? 'Исправить приход'
+              : 'Поставить / поправить уход'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Сейчас по Москве: ${state.liveClockLabel}',
+                style:
+                    const TextStyle(fontSize: 12, color: Colors.black54),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: ctrl,
+                autofocus: true,
+                decoration: const InputDecoration(
+                  labelText: 'Время',
+                  hintText: '14:35 или 15.12 14:35',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Wrap(spacing: 6, children: [
+                ChoiceChip(
+                  label: const Text('Время: сейчас'),
+                  selected: nowMode,
+                  onSelected: (_) => setDialogState(() {
+                    nowMode = true;
+                    ctrl.text = state.liveClockLabel;
+                  }),
+                ),
+                ChoiceChip(
+                  label: const Text('Время: вручную'),
+                  selected: !nowMode,
+                  onSelected: (_) => setDialogState(() => nowMode = false),
+                ),
+              ]),
+              const SizedBox(height: 6),
+              const Text(
+                'Так пишут время в ведомости: команда пришла в 14:35',
+                style: TextStyle(fontSize: 11.5, color: Colors.black45),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('Отмена')),
+            ElevatedButton(
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: const Text('Сохранить')),
+          ],
+        ),
+      ),
+    );
+    final raw = ctrl.text;
+    ctrl.dispose();
+    if (saved != true || !mounted) return;
+    if (raw.trim().isEmpty) {
+      _snack('Время не изменено.');
+      return;
+    }
+    final err = await state.recordVisitTime(
+      cpId: cpId,
+      teamId: team.id,
+      isArrival: isArrival,
+      timeLabel: raw.trim(),
+      allowCorrect: true,
+    );
+    if (!mounted) return;
+    _snack(err ?? 'Время записано: ${raw.trim()}');
   }
 }

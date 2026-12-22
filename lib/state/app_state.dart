@@ -1751,6 +1751,52 @@ class AppState extends ChangeNotifier {
     return true;
   }
 
+  /// Правка уже записанного старта ручным временем («Поправить время старта»).
+  /// null — успех, иначе текст отказа.
+  Future<String?> correctTeamStart(String teamId, String timeLabel) async {
+    if (!_canManageRaceStart()) {
+      return 'Нет прав на отметку старта — нужна роль штаба или судьи.';
+    }
+    if (!teamHasStarted(teamId)) {
+      return 'Старт ещё не записан — отметьте «Стартовала».';
+    }
+    final parsed = _parseStamp(timeLabel);
+    if (parsed == null) {
+      return 'Непонятное время "$timeLabel" — нужен формат чч:мм '
+          'или дд.мм чч:мм';
+    }
+    final team = teams.firstWhere((e) => e.id == teamId);
+    final cp = startCheckpoint;
+    teamStartTimes[teamId] = parsed;
+    final label = _moscowLabelFor(parsed);
+    if (cp != null) {
+      Visit? visit;
+      for (final item in team.visits) {
+        if (item.cpId == cp.id) visit = item;
+      }
+      visit ??= Visit(cpId: cp.id);
+      if (!team.visits.contains(visit)) team.visits.add(visit);
+      visit.departure = label;
+    }
+    lastRecordInfo = '$label — ${team.title}: старт поправлен (вручную)';
+    logEntries.insert(0, lastRecordInfo!);
+    _trimLog();
+    pendingQueue.add({
+      'team_id': teamId,
+      'cp_id': cp?.id ?? 0,
+      'kind': 9,
+      'time_label': label,
+      'comment': 'Команда стартовала, время вручную: $timeLabel',
+      'lat': cp?.lat,
+      'lng': cp?.lng,
+      'created_at': _moscowIsoFor(parsed),
+    });
+    await _saveLocal();
+    notifyListeners();
+    if (AppConfig.isOnlineEnabled) await syncPending();
+    return null;
+  }
+
   Future<void> _checkStartWindow() async {
     final started = raceStartAt;
     if (started == null) return;
