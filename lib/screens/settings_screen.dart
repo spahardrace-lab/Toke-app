@@ -1,0 +1,462 @@
+import 'package:flutter/material.dart';
+import '../config.dart';
+import '../state/app_state.dart';
+import '../state/update_service.dart';
+import 'cp_editor.dart';
+import 'team_editor.dart';
+
+/// Вкладка «Связь / Настройки»: команды, КП, обмен данными с базой.
+class SettingsScreen extends StatefulWidget {
+  final AppState state;
+  final UpdateService updates;
+  const SettingsScreen(
+      {super.key, required this.state, required this.updates});
+
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  int seg = 0; // 0 = команды, 1 = КП
+
+  Future<void> _askSteward(BuildContext context, AppState state) async {
+    final ctrl = TextEditingController(text: state.stewardName);
+    final res = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text("Кто судит на этом устройстве?"),
+        content: TextField(
+          controller: ctrl,
+          decoration: const InputDecoration(
+              labelText: "Фамилия судьи / волонтёра",
+              helperText: "Подписывает каждую отметку — видно, кто записал",
+              border: OutlineInputBorder()),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text("Отмена")),
+          ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, ctrl.text),
+              child: const Text("Сохранить")),
+        ],
+      ),
+    );
+    if (res != null) await state.setSteward(res);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = widget.state;
+    return AnimatedBuilder(
+      animation: state,
+      builder: (_, __) => ListView(
+        padding: const EdgeInsets.all(14),
+        children: [
+          // ─────────── статус обмена данными ───────────
+          Card(
+            color: AppConfig.isOnlineEnabled
+                ? Colors.green.shade50
+                : Colors.orange.shade50,
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [
+                    Icon(
+                        AppConfig.isOnlineEnabled
+                            ? Icons.cloud_done
+                            : Icons.cloud_off,
+                        color: AppConfig.isOnlineEnabled
+                            ? Colors.green.shade800
+                            : Colors.orange.shade900),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                          AppConfig.isOnlineEnabled
+                              ? "Обмен с базой включён"
+                              : "Офлайн-режим (только это устройство)",
+                          style:
+                              const TextStyle(fontWeight: FontWeight.bold)),
+                    ),
+                  ]),
+                  const SizedBox(height: 8),
+                  Text("Отправлено: ${state.sentCount} • "
+                      "в очереди: ${state.pendingQueue.length} • "
+                      "принято: ${state.receivedCount}"),
+                  if (state.remoteCpsCount > 0 || state.remoteTeamsCount > 0)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(
+                          "В базе: ${state.remoteTeamsCount} команд, "
+                          "${state.remoteCpsCount} КП",
+                          style: const TextStyle(fontSize: 12)),
+                    ),
+                  if (state.lastSyncStatus != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(state.lastSyncStatus!,
+                          style: const TextStyle(fontSize: 12)),
+                    ),
+                  if (state.lastIncomingAt != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(
+                          "Последний приём: ${_hms(state.lastIncomingAt!)}",
+                          style: const TextStyle(fontSize: 12)),
+                    ),
+                  const SizedBox(height: 10),
+                  Row(children: [
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        onPressed: state.syncing
+                            ? null
+                            : () => state.syncPending(),
+                        icon: const Icon(Icons.upload),
+                        label: Text("Отправить (${state.pendingQueue.length})"),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: state.pullFromCloud,
+                        icon: const Icon(Icons.download),
+                        label: const Text("Принять"),
+                      ),
+                    ),
+                  ]),
+                  const SizedBox(height: 6),
+                  OutlinedButton.icon(
+                    onPressed: state.syncing ? null : state.pushDirectories,
+                    icon: const Icon(Icons.cloud_upload),
+                    label: const Text("Выгрузить команды и КП в базу"),
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          // ─────────── время: МСК и пояс телефона ───────────
+          Card(
+            color: state.zoneLooksWrong ? Colors.orange.shade50 : Colors.white,
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [
+                    Icon(Icons.schedule,
+                        color: state.zoneLooksWrong
+                            ? Colors.orange.shade900
+                            : const Color(0xFF0E4A7A)),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text("Время: МОСКОВСКОЕ",
+                          style: const TextStyle(fontWeight: FontWeight.bold)),
+                    ),
+                  ]),
+                  const SizedBox(height: 8),
+                  Text("Сейчас в Москве: ${state.moscowNowFull}",
+                      style: const TextStyle(
+                          fontSize: 22, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 4),
+                  Text("Часовой пояс телефона: ${state.deviceZoneLabel}",
+                      style: const TextStyle(fontSize: 12.5)),
+                  const SizedBox(height: 4),
+                  Text(
+                    state.zoneLooksWrong
+                        ? "Пояс телефона не московский — это НЕ страшно: "
+                            "приложение всё равно пишет время по Москве. "
+                            "Но если в телефоне вручную сбиты сами часы, "
+                            "исправьте их: интернет-время в приложении "
+                            "взять неоткуда."
+                        : "Всё верно: время отметок совпадает с московским.",
+                    style: TextStyle(
+                        fontSize: 12,
+                        color: state.zoneLooksWrong
+                            ? Colors.orange.shade900
+                            : Colors.black54),
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          // ─────────── боевой режим / защита от ошибок ───────────
+          Card(
+            color: state.liveMode ? Colors.blue.shade50 : Colors.orange.shade50,
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [
+                    Icon(state.liveMode ? Icons.shield : Icons.science,
+                        color: state.liveMode
+                            ? Colors.green.shade800
+                            : Colors.orange.shade900),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                          state.liveMode
+                              ? "Боевой режим: реальное время"
+                              : "Демо: виртуальное время",
+                          style: const TextStyle(fontWeight: FontWeight.bold)),
+                    ),
+                  ]),
+                  const SizedBox(height: 6),
+                  Text(
+                    state.liveMode
+                        ? "Отметки пишутся по часам телефона, тест-симуляция "
+                            "выключена. Судья указывает фамилию — она попадает "
+                            "в каждую отметку."
+                        : "Идёт демонстрация: время виртуальное, доступна кнопка "
+                            "«Тест» на карте.",
+                    style: const TextStyle(fontSize: 12.5),
+                  ),
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    title: const Text("Боевой режим"),
+                    subtitle: const Text("Реальное время, без симуляции"),
+                    value: state.liveMode,
+                    onChanged: (v) async {
+                      if (v) {
+                        final ok = await showDialog<bool>(
+                          context: context,
+                          builder: (ctx) => AlertDialog(
+                            title: const Text("Включить боевой режим?"),
+                            content: const Text(
+                                "Время отметок пойдёт по часам телефона, "
+                                "а симуляция отключится.\n\n"
+                                "Проверьте, что на телефоне верные дата и время."),
+                            actions: [
+                              TextButton(
+                                  onPressed: () => Navigator.pop(ctx, false),
+                                  child: const Text("Отмена")),
+                              ElevatedButton(
+                                  onPressed: () => Navigator.pop(ctx, true),
+                                  child: const Text("Включить")),
+                            ],
+                          ),
+                        );
+                        if (ok != true) return;
+                      }
+                      await state.setMode(live: v);
+                    },
+                  ),
+                  Row(children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () => _askSteward(context, state),
+                        icon: const Icon(Icons.badge, size: 18),
+                        label: Text(state.stewardName.trim().isEmpty
+                            ? "Указать судью"
+                            : "Судья: ${state.stewardName}"),
+                      ),
+                    ),
+                  ]),
+                  if (state.liveMode)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(
+                        "Для проверки перед гонкой переключите в демо, "
+                        "потом верните боевой режим.",
+                        style: TextStyle(
+                            fontSize: 11.5, color: Colors.blueGrey.shade700),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+
+          // ─────────── что пришло из базы ───────────
+          if (state.incomingEvents.isNotEmpty)
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text("Последние записи из базы",
+                        style: TextStyle(fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 2),
+                    Text(
+                        "Это то, что прислали телефоны команд. «Принять» — "
+                        "просто отметка «судья увидел» (в базе acked=true); "
+                        "сама запись не меняется. Точки трека (kind 5) "
+                        "обрабатываются автоматически.",
+                        style: TextStyle(
+                            fontSize: 11, color: Colors.blueGrey.shade700)),
+                    const SizedBox(height: 6),
+                    for (final e in state.incomingEvents.take(10))
+                      ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(
+                            "${e.timeLabel} — ${e.teamId} — ${e.tag}",
+                            style: const TextStyle(fontSize: 13)),
+                        subtitle: e.comment.isEmpty && e.lat == null
+                            ? null
+                            : Text(
+                                [
+                                  if (e.comment.isNotEmpty) e.comment,
+                                  if (e.lat != null)
+                                    "${e.lat!.toStringAsFixed(5)}, ${e.lng!.toStringAsFixed(5)}",
+                                ].join(' • '),
+                                style: const TextStyle(fontSize: 11.5)),
+                        trailing: (e.kind == 5 || e.id == null)
+                            ? const SizedBox(
+                                width: 52,
+                                child: Text("авто",
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                        fontSize: 11, color: Colors.black45)))
+                            : TextButton(
+                                onPressed: () => state.ackEvent(e.id!),
+                                child: const Text("Принять"),
+                              ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+
+          // ─────────── переключатель команд / КП ───────────
+          Row(
+            children: [
+              Expanded(
+                child: SegmentedButton<int>(
+                  segments: const [
+                    ButtonSegment(value: 0, label: Text("Команды")),
+                    ButtonSegment(value: 1, label: Text("КП")),
+                  ],
+                  selected: {seg},
+                  onSelectionChanged: (s) => setState(() => seg = s.first),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+
+          if (seg == 0) ...[
+            ElevatedButton.icon(
+              onPressed: () => showTeamEditor(context, state),
+              icon: const Icon(Icons.person_add),
+              label: const Text("Добавить команду"),
+            ),
+            const SizedBox(height: 8),
+            for (final t in state.teams)
+              Card(
+                child: ListTile(
+                  leading: CircleAvatar(backgroundColor: Color(t.colorValue)),
+                  title: Text(t.title,
+                      style: const TextStyle(fontWeight: FontWeight.bold)),
+                  subtitle: Text(
+                      "код: ${t.id}\n${state.kmFor(t)} км • ${state.statusLabel(t)}"),
+                  isThreeLine: true,
+                  trailing: const Icon(Icons.edit),
+                  onTap: () => showTeamEditor(context, state, t.id),
+                ),
+              ),
+            if (state.teams.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(20),
+                child: Text("Список команд пуст — нажмите «Добавить команду»",
+                    textAlign: TextAlign.center),
+              ),
+          ] else ...[
+            ElevatedButton.icon(
+              onPressed: () => showCpEditor(context, state),
+              icon: const Icon(Icons.add_location_alt),
+              label: const Text("Добавить КП"),
+            ),
+            const SizedBox(height: 8),
+            for (final c in state.checkpoints)
+              Card(
+                child: ListTile(
+                  leading: CircleAvatar(
+                      backgroundColor:
+                          c.serviced ? Colors.green : Colors.lightBlue,
+                      child: Text("${c.id}",
+                          style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.bold))),
+                  title: Text(c.name),
+                  subtitle: Text("${c.km} км • остановка ${c.stopMin} мин\n"
+                      "${c.lat.toStringAsFixed(5)}, ${c.lng.toStringAsFixed(5)}"),
+                  isThreeLine: true,
+                  trailing: const Icon(Icons.edit),
+                  onTap: () => showCpEditor(context, state, c.id),
+                ),
+              ),
+          ],
+
+          const SizedBox(height: 16),
+          Card(
+            color: Colors.blueGrey.shade50,
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [
+                    const Icon(Icons.info_outline, size: 18),
+                    const SizedBox(width: 8),
+                    Text("Версия ${AppConfig.appVersion}",
+                        style: const TextStyle(fontWeight: FontWeight.bold)),
+                  ]),
+                  const SizedBox(height: 4),
+                  const Text(AppConfig.buildTag, style: TextStyle(fontSize: 12)),
+                  const SizedBox(height: 6),
+                  Text("Сервер: ${AppConfig.supabaseUrl}",
+                      style: const TextStyle(fontSize: 11)),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: state.pullFromCloud,
+                      icon: const Icon(Icons.refresh, size: 18),
+                      label: const Text("Проверить связь с базой"),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 20),
+          const Divider(),
+          TextButton.icon(
+            onPressed: () async {
+              final ok = await showDialog<bool>(
+                context: context,
+                builder: (_) => AlertDialog(
+                  title: const Text("Сбросить справочники?"),
+                  content: const Text(
+                      "Команды и КП вернутся к официальному списку ТОКЕ-2026. "
+                      "Ваши правки будут потеряны."),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(_, false),
+                        child: const Text("Отмена")),
+                    ElevatedButton(
+                        onPressed: () => Navigator.pop(_, true),
+                        child: const Text("Сбросить")),
+                  ],
+                ),
+              );
+              if (ok == true) await state.resetDirectories();
+            },
+            icon: const Icon(Icons.restore),
+            label: const Text("Сбросить команды и КП к официальным"),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _hms(DateTime d) =>
+      "${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}:${d.second.toString().padLeft(2, '0')}";
+}
