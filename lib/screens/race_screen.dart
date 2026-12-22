@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
+import 'map_screen.dart';
 import 'table_screen.dart';
 import 'team_chat.dart';
+import 'team_editor.dart';
 
 /// Вкладка «Гонка»: статусы команд, чат со штабом и фокус на карте —
 /// одним экраном (как в шапке вкладки и было задумано).
@@ -24,6 +26,41 @@ class RaceScreen extends StatelessWidget {
       ..showSnackBar(const SnackBar(
         content: Text('Карта показывает эту команду'),
         duration: Duration(seconds: 2),
+      ));
+    // У штаба нет вкладки «Карта» — открываем карту поверх списка,
+    // иначе фокус некуда показать (так и не «работало»). MapScreen —
+    // страница вкладки, без своего Scaffold, поэтому оборачиваем.
+    await Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => Scaffold(body: MapScreen(state: state)),
+    ));
+  }
+
+  Future<void> _clearSos(BuildContext context, Team team) async {
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Снять SOS?'),
+        content: Text(
+            'Подтвердите, что помощь команде «${team.title}» больше не нужна. '
+            'В журнал уйдёт запись «SOS снят».'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Оставить SOS')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Снять SOS')),
+        ],
+      ),
+    );
+    if (yes != true) return;
+    await state.clearSos(team.id);
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(const SnackBar(
+        content: Text('SOS снят'),
+        duration: const Duration(seconds: 3),
       ));
   }
 
@@ -118,6 +155,9 @@ class RaceScreen extends StatelessWidget {
                           style: const TextStyle(fontSize: 12),
                         ),
                         onTap: () => _openChat(context, t.id),
+                        onLongPress: state.canEdit
+                            ? () => showTeamSheet(context, state, t.id)
+                            : null,
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
@@ -139,6 +179,8 @@ class RaceScreen extends StatelessWidget {
                                   _confirmWithdraw(context, t, false);
                                 } else if (v == 'reopen') {
                                   _confirmWithdraw(context, t, true);
+                                } else if (v == 'sos') {
+                                  _clearSos(context, t);
                                 }
                               },
                               itemBuilder: (_) => [
@@ -151,6 +193,11 @@ class RaceScreen extends StatelessWidget {
                                   const PopupMenuItem(
                                     value: 'reopen',
                                     child: Text('Снять сход'),
+                                  ),
+                                if (t.status.contains('SOS'))
+                                  const PopupMenuItem(
+                                    value: 'sos',
+                                    child: Text('Снять SOS'),
                                   ),
                               ],
                             ),

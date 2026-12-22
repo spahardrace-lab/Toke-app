@@ -114,6 +114,8 @@ class _MapScreenState extends State<MapScreen> {
   final MapController _ownController = MapController();
   MapController get _mapController => widget.controller ?? _ownController;
   bool _mapReady = false;
+  int _handledFocusSeq = 0;
+  String? _pendingFocusId;
   bool _followRider = true;
   bool _hasCenteredOnRider = false;
   double _mapZoom = 8;
@@ -129,6 +131,27 @@ class _MapScreenState extends State<MapScreen> {
   void _onMapReady() {
     _mapReady = true;
     _scheduleRiderFollow(force: true);
+    final fid = _pendingFocusId;
+    if (fid != null) {
+      _pendingFocusId = null;
+      _applyMapFocus(fid);
+    }
+  }
+
+  /// Подвести камеру к команде (кнопка «Показать на карте» в «Гонке»).
+  void _applyMapFocus(String teamId) {
+    Team? found;
+    for (final x in state.teams) {
+      if (x.id == teamId) found = x;
+    }
+    final team = found;
+    if (team == null) return;
+    if (_mapReady) {
+      _mapController.move(
+          state.teamPosition(team), _mapZoom < 10 ? 10.5 : _mapZoom);
+    } else {
+      _pendingFocusId = teamId;
+    }
   }
 
   // ВАЖНО: в flutter_map 6.x (у нас 6.2.1) колбэк передаёт MapPosition, а не MapCamera —
@@ -268,34 +291,26 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   /// Снятие SOS штабом требует явного подтверждения и оставляет запись в журнале.
-  Future<void> _clearSosFor(BuildContext context, Team team) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text("Снять SOS?"),
-        content: Text(
-            "Подтвердите, что помощь команде «${team.title}» больше не нужна. "
-            "В журнал уйдёт запись «SOS снят»."),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text("Оставить SOS"),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text("Снять SOS"),
-          ),
-        ],
-      ),
-    );
-    if (confirmed == true) await state.clearSos(team.id);
-  }
 
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
       animation: state,
       builder: (_, __) {
+        // Просьба показать команду (кнопка «Показать на карте» в «Гонке»):
+        // выделяем её в фильтре и подводим камеру по счётчику mapFocusSeq.
+        if (state.mapFocusSeq != _handledFocusSeq) {
+          _handledFocusSeq = state.mapFocusSeq;
+          final fid = state.mapFocusTeamId;
+          if (fid != null) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (!mounted) return;
+              state.clearTeamFilter();
+              state.toggleTeamFilter(fid);
+              _applyMapFocus(fid);
+            });
+          }
+        }
         if (state.role == AppRole.rider && _followRider) {
           _scheduleRiderFollow();
         }
@@ -710,93 +725,6 @@ class _MapScreenState extends State<MapScreen> {
                       ],
                     ),
                   ),
-                ],
-              ),
-            ),
-            // ── карточки команд ──
-            SizedBox(
-              height: 112,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.all(10),
-                children: [
-                  SizedBox(
-                    width: 92,
-                    child: Card(
-                      color: state.selectedTeamIds.isEmpty
-                          ? Colors.blue.shade50
-                          : Colors.white,
-                      child: InkWell(
-                        onTap: state.clearTeamFilter,
-                        child: const Center(
-                          child: Text("Все\nкоманды",
-                              textAlign: TextAlign.center,
-                              style: TextStyle(fontWeight: FontWeight.bold)),
-                        ),
-                      ),
-                    ),
-                  ),
-                  // В карточке SOS — маленькая кнопка «помощь не нужна»
-                  // (её видит только штаб: у судьи своя кнопка на его экране).
-                  for (final t in _visibleTeams(state))
-                    SizedBox(
-                      width: state.isWithdrawn(t)
-                          ? 270
-                          : state.role == AppRole.staff && t.status.contains('SOS')
-                              ? 250
-                              : 230,
-                      child: Card(
-                        color: state.selectedTeamIds.contains(t.id)
-                            ? Colors.blue.shade50
-                            : Colors.white,
-                        child: ListTile(
-                          leading: CircleAvatar(
-                              backgroundColor: Color(t.colorValue)),
-                          title: Text(t.title,
-                              style:
-                                  const TextStyle(fontWeight: FontWeight.bold)),
-                          subtitle: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                  "${state.kmFor(t)} км • ${state.statusLabel(t)}\nслед. ${state.nextCp(t).shortName}",
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(fontSize: 12)),
-                              if (state.role == AppRole.staff &&
-                                  t.status.contains('SOS'))
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 2),
-                                  child: SizedBox(
-                                    height: 24,
-                                    child: OutlinedButton.icon(
-                                      style: OutlinedButton.styleFrom(
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 6),
-                                        backgroundColor: Colors.white,
-                                        foregroundColor: Colors.green.shade800,
-                                        side: BorderSide(
-                                            color: Colors.green.shade300),
-                                        textStyle:
-                                            const TextStyle(fontSize: 10.5),
-                                      ),
-                                      onPressed: () => _clearSosFor(context, t),
-                                      icon: const Icon(Icons.check_circle_outline,
-                                          size: 13),
-                                      label: const Text("помощь не нужна"),
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                          onTap: () => state.toggleTeamFilter(t.id),
-                          onLongPress: state.canEdit
-                              ? () => showTeamSheet(context, state, t.id)
-                              : null,
-                        ),
-                      ),
-                    ),
                 ],
               ),
             ),

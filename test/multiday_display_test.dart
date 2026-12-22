@@ -61,11 +61,17 @@ void main() {
     s.notifyListeners();
     await tester.pump();
 
-    expect(find.text('Все дни'), findsOneWidget, reason: 'чипы дней видны');
+    expect(find.text('Все дни'), findsOneWidget,
+        reason: 'выбор дня — один выпадающий список');
+    await tester.tap(find.text('Все дни'));
+    await tester.pumpAndSettle();
     expect(find.text('Д1 · 15.12'), findsOneWidget,
-        reason: 'чип первого дня — номер и дата');
+        reason: 'день 1 — номер и дата в списке');
     expect(find.text('Д2 · 16.12'), findsOneWidget,
-        reason: 'чип второго дня — номер и дата');
+        reason: 'день 2 — номер и дата в списке');
+    await tester.tapAt(const Offset(20, 20)); // закрыть, не меняя день
+    await tester.pumpAndSettle();
+    expect(find.text('Все дни'), findsOneWidget, reason: 'день не изменился');
     expect(find.text('Д1 15.12 10:00'), findsWidgets,
         reason: 'ячейка: номер дня, дата и время');
     expect(find.text('Д2 16.12 09:00'), findsWidgets,

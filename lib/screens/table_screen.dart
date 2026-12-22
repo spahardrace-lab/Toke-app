@@ -163,25 +163,25 @@ class _TableScreenState extends State<TableScreen> {
             if (state.multiDay && _dayDates.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
-                child: Wrap(
-                  spacing: 6,
-                  runSpacing: 4,
-                  children: [
-                    ChoiceChip(
-                      label: const Text('Все дни'),
-                      selected: _day == null,
-                      onSelected: (_) => setState(() => _day = null),
-                    ),
-                    for (var i = 0; i < _dayDates.length; i++)
-                      ChoiceChip(
-                        label: Text(
-                            'Д${state.dayNumberFor('${_dayDates[i]} 12:00') ?? i + 1} · ${_dayDates[i]}'),
-                        selected: _day == _dayDates[i],
-                        onSelected: (_) =>
-                            setState(() => _day = _dayDates[i]),
-                      ),
-                  ],
-                ),
+                child: Row(children: [
+                  const Icon(Icons.calendar_month, size: 16),
+                  const SizedBox(width: 8),
+                  DropdownButton<String?>(
+                    value: _day,
+                    underline: const SizedBox.shrink(),
+                    items: [
+                      const DropdownMenuItem<String?>(
+                          value: null, child: Text('Все дни')),
+                      for (var i = 0; i < _dayDates.length; i++)
+                        DropdownMenuItem<String?>(
+                          value: _dayDates[i],
+                          child: Text(
+                              'Д${state.dayNumberFor('${_dayDates[i]} 12:00') ?? i + 1} · ${_dayDates[i]}'),
+                        ),
+                    ],
+                    onChanged: (v) => setState(() => _day = v),
+                  ),
+                ]),
               ),
             Expanded(
               child: SingleChildScrollView(
