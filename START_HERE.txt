@@ -1,0 +1,20 @@
+TOKE 1.9.9+37 — обновление через GitHub Desktop
+
+Что внутри архива
+- lib/ — исходный код приложения
+- assets/ — ресурсы и офлайн-карты
+- pubspec.yaml — версия 1.9.9+37
+- .github/workflows/build-apk.yml — автосборка APK
+- README.md и SQL-схема
+
+Папки android/ в ZIP нет намеренно: workflow создаёт Android-проект командой flutter create . --platforms=android перед сборкой.
+
+Шаги
+1. В GitHub Desktop открой существующий репозиторий TOKE: File → Add Local Repository (или Clone Repository, если копии ещё нет).
+2. Распакуй этот ZIP. Скопируй его содержимое в папку репозитория с заменой совпадающих файлов. Скрытую папку .github тоже сохрани.
+3. В GitHub Desktop проверь список Changes. Напиши summary: TOKE 1.9.9+37 update. Нажми Commit to main.
+4. Нажми Push origin.
+5. На GitHub открой Actions → Build TOKE APK. Дождись зелёного статуса; открой запуск и скачай artifact toke-release-apk.
+6. Установи APK на тестовый телефон. APK в этом архиве нет.
+
+Не запускай проверку старта/схода в боевой базе. Для новой схемы данных сначала используй отдельную тестовую базу и сверь README.md / supabase_schema.sql.
