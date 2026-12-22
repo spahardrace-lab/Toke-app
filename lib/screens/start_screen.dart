@@ -14,8 +14,10 @@ class StartScreen extends StatelessWidget {
     final ok = await state.markTeamStarted(teamId);
     if (!context.mounted) return;
     final msg = ok
-        ? 'Старт записан'
-        : (state.lastSyncStatus ?? 'Отметка не записана');
+        ? (state.scheduleEnabled
+            ? 'Команда стартовала в течение 30-минутного окна'
+            : 'Старт записан')
+        : (state.lastSyncStatus ?? 'Не удалось записать старт.');
     ScaffoldMessenger.of(context)
       ..clearSnackBars()
       ..showSnackBar(SnackBar(
@@ -40,14 +42,12 @@ class StartScreen extends StatelessWidget {
   String _windowText() {
     if (!state.scheduleEnabled) return 'Рамки времени выключены';
     if (state.startWindowNotYetOpen) {
-      return 'Окно старта ${state.startOpenLabel}–${state.startCloseLabel} '
-          'ещё не открылось';
+      return 'Старт ещё не открыт: откроется в ${state.startOpenLabel}';
     }
     if (state.startWindowClosed) {
-      return 'Окно старта ${state.startOpenLabel}–${state.startCloseLabel} '
-          'закрылось';
+      return 'Старт закрыт в ${state.startCloseLabel}';
     }
-    return 'Идёт окно старта до ${state.startCloseLabel} (МСК)';
+    return 'Старт открыт до ${state.startCloseLabel} (МСК)';
   }
 
   @override
@@ -73,6 +73,25 @@ class StartScreen extends StatelessWidget {
                         state.raceStarted ? null : () => _declare(context),
                     child: const Text('Объявить старт'),
                   ),
+                ),
+              ),
+              Card(
+                child: ListTile(
+                  dense: true,
+                  title: Text(
+                    'Уже стартовали: '
+                    '${teams.where((t) => state.teamHasStarted(t.id)).length}'
+                    ' · Ещё не стартовали: '
+                    '${teams.where((t) => !state.teamHasStarted(t.id)).length}',
+                    style: const TextStyle(fontSize: 13.5),
+                  ),
+                  subtitle: state.raceStarted && !state.startWindowClosed
+                      ? Text(
+                          'Не стартовавшие к ${state.startCloseLabel}: '
+                          '${teams.where((t) => !state.teamHasStarted(t.id)).map((t) => t.title).join(', ')}',
+                          style: const TextStyle(fontSize: 12.5),
+                        )
+                      : null,
                 ),
               ),
               if (!state.movementAllowed)

@@ -1657,16 +1657,32 @@ class AppState extends ChangeNotifier {
   /// [timeLabel] — ручное время ('чч:мм' или 'дд.мм чч:мм'), без него
   /// берутся текущие часы (и обязательно окно расписания).
   Future<bool> markTeamStarted(String teamId, {String? timeLabel}) async {
-    if (!_canManageRaceStart()) return false;
-    if (teamHasStarted(teamId)) return false;
+    if (!_canManageRaceStart()) {
+      lastSyncStatus = 'Нет прав на отметку старта — нужна роль штаба или судьи.';
+      notifyListeners();
+      return false;
+    }
+    if (teamHasStarted(teamId)) {
+      lastSyncStatus = 'Команда уже стартовала в ${teamStartLabel(teamId)}';
+      notifyListeners();
+      return false;
+    }
     final found = teams.where((team) => team.id == teamId).toList();
     final cp = startCheckpoint;
-    if (found.isEmpty || cp == null) return false;
+    if (found.isEmpty || cp == null) {
+      lastSyncStatus = 'Не удалось записать старт: нет стартового КП.';
+      notifyListeners();
+      return false;
+    }
     final team = found.first;
-    if (team.status.startsWith('Финиш')) return false;
+    if (team.status.startsWith('Финиш')) {
+      lastSyncStatus = 'Команда уже финишировала — старт ей не записывается.';
+      notifyListeners();
+      return false;
+    }
     if (team.withdrawalCpId != null) {
-      lastSyncStatus =
-          'Отказ старта: команда в сходе — снимите сход и повторите.';
+      lastSyncStatus = 'Отказ старта: команда в сходе — сначала снимите '
+          'сход, потом отметьте старт.';
       logEntries.insert(
           0, '$liveClockLabel — ОТКАЗ СТАРТА: ${team.title} в сходе');
       _trimLog();
@@ -1723,7 +1739,7 @@ class AppState extends ChangeNotifier {
       'kind': 9,
       'time_label': label,
       'comment': timeLabel == null
-          ? 'Команда стартовала в окне старта'
+          ? 'Команда стартовала в течение 30-минутного окна'
           : 'Команда стартовала, время вручную: $timeLabel',
       'lat': cp.lat,
       'lng': cp.lng,
