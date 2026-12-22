@@ -73,7 +73,7 @@ class _RiderScreenState extends State<RiderScreen> {
           maxLines: 4,
           maxLength: 300,
           decoration: const InputDecoration(
-            hintText: "Напишите комментарий",
+            hintText: "Что случилось (полынья, травма…)?",
             border: OutlineInputBorder(),
           ),
         ),
@@ -324,7 +324,7 @@ class _RiderScreenState extends State<RiderScreen> {
             OutlinedButton.icon(
               onPressed: teamId == null ? null : () => _addComment(context, state),
               icon: const Icon(Icons.comment_outlined),
-              label: const Text("Добавить комментарий штабу"),
+              label: const Text("Сообщить штабу"),
             ),
             const SizedBox(height: 8),
             const Text(

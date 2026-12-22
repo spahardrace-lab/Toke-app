@@ -36,6 +36,109 @@ class _TeamChatScreenState extends State<TeamChatScreen> {
     );
   }
 
+  bool get _canEdit =>
+      widget.state.role == AppRole.staff || widget.state.role == AppRole.judge;
+
+  void _snack(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(SnackBar(
+        content: Text(msg),
+        duration: const Duration(seconds: 3),
+      ));
+  }
+
+  Future<void> _onLongPress(RiderMessage m) async {
+    if (!_canEdit) {
+      _snack('Правка доступна только штабу.');
+      return;
+    }
+    if (!m.fromStaff) return;
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(
+            leading: const Icon(Icons.edit),
+            title: const Text('Изменить сообщение'),
+            onTap: () => Navigator.pop(sheetContext, 'edit'),
+          ),
+          ListTile(
+            leading: const Icon(Icons.delete_outline, color: Colors.redAccent),
+            title: const Text('Удалить сообщение у всех'),
+            onTap: () => Navigator.pop(sheetContext, 'delete'),
+          ),
+        ]),
+      ),
+    );
+    if (action == 'edit') await _editDialog(m);
+    if (action == 'delete') await _recallDialog(m);
+  }
+
+  Future<void> _editDialog(RiderMessage m) async {
+    final ctrl = TextEditingController(text: m.text);
+    final save = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Изменить сообщение'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          minLines: 2,
+          maxLines: 5,
+          maxLength: 500,
+          decoration: const InputDecoration(
+              labelText: 'Текст сообщения', border: OutlineInputBorder()),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Отмена')),
+          ElevatedButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Сохранить')),
+        ],
+      ),
+    );
+    final text = ctrl.text;
+    ctrl.dispose();
+    if (save != true || !mounted) return;
+    if (text.trim().isEmpty) {
+      _snack('Текст сообщения пуст.');
+      return;
+    }
+    final err = await widget.state.editStaffNotice(m.id, text);
+    if (!mounted) return;
+    _snack(err ?? 'Сохранено: ${text.trim()}');
+  }
+
+  Future<void> _recallDialog(RiderMessage m) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Удалить сообщение у всех?'),
+        content:
+            Text(m.text, maxLines: 6, overflow: TextOverflow.ellipsis),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Отмена')),
+          ElevatedButton(
+            style:
+                ElevatedButton.styleFrom(backgroundColor: Colors.redAccent),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Удалить у всех'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await widget.state.recallStaffNotice(m.id);
+    if (!mounted) return;
+    _snack('ШТАБ: сообщение отменено');
+  }
+
   Future<void> _ack(RiderMessage m) async {
     await widget.state.acknowledgeStaffNotice(
       messageId: m.id,
@@ -45,7 +148,9 @@ class _TeamChatScreenState extends State<TeamChatScreen> {
 
   Widget _bubble(RiderMessage m) {
     final fromStaff = m.fromStaff;
-    return Align(
+    return GestureDetector(
+      onLongPress: () => _onLongPress(m),
+      child: Align(
       alignment: fromStaff ? Alignment.centerRight : Alignment.centerLeft,
       child: Container(
         margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
@@ -82,6 +187,7 @@ class _TeamChatScreenState extends State<TeamChatScreen> {
                 ),
               ),
           ],
+        ),
         ),
       ),
     );

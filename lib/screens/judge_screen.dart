@@ -644,7 +644,7 @@ class _JudgeScreenState extends State<JudgeScreen> {
       barrierDismissible: false,
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, setDialogState) => AlertDialog(
-          title: const Text('Сообщение всем гонщикам'),
+          title: const Text('Сообщение всем командам'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -689,7 +689,9 @@ class _JudgeScreenState extends State<JudgeScreen> {
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(id == null
-            ? 'Не удалось создать рассылку.'
+            ? (state.teams.isEmpty
+                ? 'Не нашёл получателей этого сообщения.'
+                : 'Не удалось разослать сообщение.')
             : 'Сообщение поставлено в рассылку всем командам.')));
   }
 
