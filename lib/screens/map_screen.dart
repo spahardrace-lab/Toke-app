@@ -330,8 +330,6 @@ class _MapScreenState extends State<MapScreen> {
     }
   }
 
-  /// Снятие SOS штабом требует явного подтверждения и оставляет запись в журнале.
-
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(

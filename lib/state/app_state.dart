@@ -2412,7 +2412,9 @@ class AppState extends ChangeNotifier {
     required double lat,
     required double lng,
   }) async {
-    final t = teams.firstWhere((e) => e.id == teamId);
+    final found = teams.where((e) => e.id == teamId).toList();
+    if (found.isEmpty) return;
+    final t = found.first;
     final msg = "🆘 SOS! ${t.title}";
     logEntries.insert(0,
         "$liveClockLabel — $msg (${lat.toStringAsFixed(5)}, ${lng.toStringAsFixed(5)})");
@@ -3248,21 +3250,42 @@ class AppState extends ChangeNotifier {
         ].take(200).toList();
         lastIncomingAt = DateTime.now();
         receivedCount += events.length;
-        for (final e in events) {
-          final id = e.id ?? 0;
-          if (id > _eventsCursor) _eventsCursor = id;
-        }
-        final maxId = events
-            .map((e) => e.id ?? 0)
-            .fold<int>(0, (a, b) => a > b ? a : b);
-        if (maxId > _lastEventId) _lastEventId = maxId;
         try {
           _applyRemote(events);
+          // Курсор двигаем только после успешного применения: иначе пачка
+          // с «снятием SOS» потеряется навсегда при сбое в середине.
+          for (final e in events) {
+            final id = e.id ?? 0;
+            if (id > _eventsCursor) _eventsCursor = id;
+          }
+          final maxId = events
+              .map((e) => e.id ?? 0)
+              .fold<int>(0, (a, b) => a > b ? a : b);
+          if (maxId > _lastEventId) _lastEventId = maxId;
         } catch (e) {
           // одна кривая запись не должна ломать весь приём
           logEntries.insert(0, "$liveClockLabel — пропущена запись из базы: $e");
           _trimLog();
         }
+      }
+
+      // 2б) Самовосстановление SOS: последнее событие kind 3/4 в базе —
+      // истина для статуса. Курсор не персистится и пачки могут теряться,
+      // поэтому сверяемся сразу после приёма, до троттлинга справочников;
+      // непереданная очередь (pendingQueue) опережает базу и не трогается.
+      try {
+        final resSos = await _get('$_eventsUrl'
+            '?select=team_id,kind,id&kind=in.(3,4)&order=id.desc&limit=200');
+        if (resSos != null &&
+            resSos.statusCode >= 200 &&
+            resSos.statusCode < 300) {
+          final List data = jsonDecode(resSos.body);
+          if (_reconcileSos(data.cast<Map<String, dynamic>>())) {
+            await _saveLocal();
+          }
+        }
+      } catch (_) {
+        // сверка не критична — не роняем опрос
       }
 
       // 3) Дальше справочники — не чаще раза в 10 минут (экономия запросов)
@@ -3360,6 +3383,49 @@ class AppState extends ChangeNotifier {
   /// Курсор событий после запуска всегда 0 — история проигрывается с нуля.
   int get eventsCursorForTest => _eventsCursor;
 
+  /// Тестовый вход: сверка SOS-статусов с последними событиями из базы.
+  bool healSosForTest(List<Map<String, dynamic>> rows) => _reconcileSos(rows);
+
+  /// Self-heal SOS: привести статусы к последнему событию kind 3/4 в базе.
+  /// `rows` — строки `events` (team_id, kind, id), отсортированные по
+  /// убыванию id: первое вхождение команды и есть её последнее событие.
+  /// Команды с непереданным SOS в очереди не трогаются — локальное
+  /// действие новее базы. Возвращает true, если статусы изменились.
+  bool _reconcileSos(List<Map<String, dynamic>> rows) {
+    final latest = <String, int>{};
+    for (final row in rows) {
+      final tid = (row['team_id'] ?? '').toString();
+      if (tid.isEmpty || latest.containsKey(tid)) continue;
+      latest[tid] = (row['kind'] as num?)?.toInt() ?? -1;
+    }
+    if (latest.isEmpty) return false;
+    final pendingSos = <String>{};
+    for (final q in pendingQueue) {
+      final k = (q['kind'] as num?)?.toInt() ?? -1;
+      if (k == 3 || k == 4) pendingSos.add((q['team_id'] ?? '').toString());
+    }
+    var changed = false;
+    for (final t in teams) {
+      final kind = latest[t.id];
+      if (kind == null || pendingSos.contains(t.id)) continue;
+      final hasSos = t.status.contains('SOS');
+      if (kind == 4 && hasSos) {
+        t.status = t.withdrawalCpId == null ? 'На дистанции' : 'Сход';
+        logEntries.insert(0,
+            '$liveClockLabel — ${t.title}: SOS снят (сверка с базой)');
+        _trimLog();
+        changed = true;
+      } else if (kind == 3 && !hasSos && !t.status.startsWith('Финиш')) {
+        t.status = '🆘 SOS!';
+        logEntries.insert(0,
+            '$liveClockLabel — ${t.title}: SOS по данным базы (сверка)');
+        _trimLog();
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
   void _applyRemote(List<JudgeEvent> events) {
     // Сначала узнаём подтверждения из текущей пачки, чтобы не подавать
     // повторный звук для уже прочитанного срочного сообщения при холодном старте.
@@ -3377,8 +3443,7 @@ class AppState extends ChangeNotifier {
     for (final ev in events) {
       final key = '${ev.teamId}|${ev.cpId}|${ev.kind}|${ev.timeLabel}|${ev.comment}';
       if (_appliedKeys.contains(key)) continue;
-      _appliedKeys.add(key);
-
+      try {
       Team? team;
       for (final t in teams) {
         if (t.id == ev.teamId) team = t;
@@ -3619,6 +3684,13 @@ class AppState extends ChangeNotifier {
             _trimLog();
           }
           break;
+      }
+      _appliedKeys.add(key);
+      } catch (e) {
+        // одна кривая запись не должна съедать остальную пачку
+        logEntries.insert(
+            0, "$liveClockLabel — пропущена запись ${ev.id ?? '?'}: $e");
+        _trimLog();
       }
     }
   }
