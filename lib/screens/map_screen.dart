@@ -544,10 +544,6 @@ class _MapScreenState extends State<MapScreen> {
                       child: Text(
                           "Команд: ${state.teams.length} • ${state.nowLabel}",
                           style: const TextStyle(fontWeight: FontWeight.bold))),
-                  if (!state.liveMode && state.role == AppRole.staff)
-                    ElevatedButton(
-                        onPressed: state.toggleSimulation,
-                        child: Text(state.simulating ? "⏸ Пауза" : "▶ Тест")),
                 ]),
                 if (state.role == AppRole.rider) ...[
                   const SizedBox(height: 4),

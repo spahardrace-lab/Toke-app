@@ -1,9 +1,6 @@
-import 'dart:convert';
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
-import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config.dart';
 import '../state/app_state.dart';
@@ -73,42 +70,6 @@ class _RiderScreenState extends State<RiderScreen> {
     _stopHoldTimer?.cancel();
     imeiCtrl.dispose();
     super.dispose();
-  }
-
-  @override
-  Future<void> _exportMyGpx(BuildContext context, AppState state) async {
-    final id = teamId;
-    if (id == null) return;
-    final team = state.teams.where((t) => t.id == id).toList();
-    if (team.isEmpty) return;
-    final now = state.moscowNow;
-    final day = DateTime(now.year, now.month, now.day);
-    try {
-      final result = await state.exportDailyTrackGpx(team.first, day,
-          onlyMember: memberIndex);
-      if (!context.mounted) return;
-      if (result.pointCount == 0) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text('За выбранный день GPS-точек не найдено.')));
-        return;
-      }
-      final date = '${day.year.toString().padLeft(4, '0')}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}';
-      final filename = 'toke_my_track_$date.gpx';
-      await Share.shareXFiles(
-        [XFile.fromData(Uint8List.fromList(utf8.encode(result.gpx)),
-            mimeType: 'application/gpx+xml', name: filename)],
-        subject: 'GPS-трек за $date',
-      );
-      if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(
-              'Трек в GPX: ${result.pointCount} точек, ${result.kilometers.toStringAsFixed(2)} км.'),
-          duration: const Duration(seconds: 5)));
-    } catch (e) {
-      if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Не удалось экспортировать GPX: $e')));
-    }
   }
 
   Widget build(BuildContext context) {
@@ -360,13 +321,6 @@ class _RiderScreenState extends State<RiderScreen> {
                   ),
                 ],
               ),
-            ),
-            const SizedBox(height: 8),
-            OutlinedButton.icon(
-              onPressed:
-                  teamId == null ? null : () => _exportMyGpx(context, state),
-              icon: const Icon(Icons.download_outlined),
-              label: const Text("Скачать мой трек за день (GPX)"),
             ),
             const SizedBox(height: 8),
             const Text(
