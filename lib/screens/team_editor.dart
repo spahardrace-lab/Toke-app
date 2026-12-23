@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../state/app_state.dart';
+import 'team_chat.dart';
 
 /// Карточка команды: состав, номер, цвет, позиция на маршруте, удаление.
 Future<void> showTeamSheet(BuildContext context, AppState state, String teamId) async {
@@ -32,6 +33,20 @@ Future<void> showTeamSheet(BuildContext context, AppState state, String teamId) 
                   "${state.kmFor(t)} км • ${state.statusLabel(t)} • "
                   "ночёвок: ${t.nights.length}",
                   style: const TextStyle(color: Colors.black54)),
+              if (state.canEdit) ...[
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    Navigator.of(context).push(MaterialPageRoute(
+                        builder: (_) => TeamChatScreen(
+                            state: state, teamId: teamId)));
+                  },
+                  icon: const Icon(Icons.chat_bubble_outline, size: 18),
+                  label: Text(
+                      'Чат с командой (${state.chatCountForTeam(teamId)})'),
+                ),
+              ],
               if (state.canEdit && !t.status.startsWith('Финиш')) ...[
                 const SizedBox(height: 10),
                 OutlinedButton.icon(

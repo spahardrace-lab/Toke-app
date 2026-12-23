@@ -201,32 +201,6 @@ class _MapScreenState extends State<MapScreen> {
       : s.teams;
 
   /// Удаляет из вида только локальные линии; облачная GPS-история остаётся.
-  Future<void> _clearVisibleTracks(BuildContext context) async {
-    final teams = _visibleTeams(state)
-        .where((t) => state.selectedTeamIds.isEmpty || state.selectedTeamIds.contains(t.id))
-        .toList();
-    if (teams.isEmpty) return;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Очистить линии с карты?'),
-        content: Text(
-          'Будут скрыты линии ${teams.length == 1 ? 'команды' : 'видимых команд'}. '
-          'GPS-история в Supabase не удаляется; новые точки снова появятся на карте.',
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
-          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Очистить')),
-        ],
-      ),
-    );
-    if (confirmed == true) {
-      for (final team in teams) {
-        state.clearDisplayedTrack(team.id);
-      }
-    }
-  }
-
   Future<void> _exportDailyTrack(BuildContext context) async {
     final teams = _visibleTeams(state)
         .where((t) => state.selectedTeamIds.isEmpty || state.selectedTeamIds.contains(t.id))
@@ -521,26 +495,16 @@ class _MapScreenState extends State<MapScreen> {
                     ),
                   ]),
                 ],
-                if (state.role != AppRole.rider) ...[
+                if (state.role == AppRole.staff) ...[
                   const SizedBox(height: 4),
                   Row(children: [
                     Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () => _clearVisibleTracks(context),
-                        icon: const Icon(Icons.clear_all, size: 18),
-                        label: const Text('Очистить линии'),
+                      child: ElevatedButton.icon(
+                        onPressed: () => _exportDailyTrack(context),
+                        icon: const Icon(Icons.file_download_outlined, size: 18),
+                        label: const Text('Экспорт GPX за день'),
                       ),
                     ),
-                    if (state.role == AppRole.staff) ...[
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: ElevatedButton.icon(
-                          onPressed: () => _exportDailyTrack(context),
-                          icon: const Icon(Icons.file_download_outlined, size: 18),
-                          label: const Text('Экспорт GPX за день'),
-                        ),
-                      ),
-                    ],
                   ]),
                 ],
               ]),

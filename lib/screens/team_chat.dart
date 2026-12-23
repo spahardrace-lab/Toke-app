@@ -36,6 +36,29 @@ class _TeamChatScreenState extends State<TeamChatScreen> {
     );
   }
 
+  Future<void> _quick(String text, RiderMessageKind kind) async {
+    await widget.state.sendRiderComment(
+      teamId: widget.teamId,
+      memberIndex: widget.state.riderMemberIndex,
+      comment: text,
+      kind: kind,
+    );
+    _snack('Отправлено: $text');
+  }
+
+  Color _kindBg(RiderMessageKind kind) {
+    switch (kind) {
+      case RiderMessageKind.stopped:
+        return const Color(0xFFE5F5E9);
+      case RiderMessageKind.broken:
+        return const Color(0xFFFFF3E0);
+      case RiderMessageKind.emergency:
+        return const Color(0xFFFFEBEE);
+      default:
+        return Colors.white;
+    }
+  }
+
   bool get _canEdit =>
       widget.state.role == AppRole.staff || widget.state.role == AppRole.judge;
 
@@ -157,7 +180,7 @@ class _TeamChatScreenState extends State<TeamChatScreen> {
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         constraints: const BoxConstraints(maxWidth: 300),
         decoration: BoxDecoration(
-          color: fromStaff ? const Color(0xFFDCEAF5) : Colors.white,
+          color: fromStaff ? const Color(0xFFDCEAF5) : _kindBg(m.kind),
           borderRadius: BorderRadius.circular(12),
           border: Border.all(color: Colors.black12),
         ),
@@ -213,6 +236,47 @@ class _TeamChatScreenState extends State<TeamChatScreen> {
                       itemBuilder: (_, i) => _bubble(chat[i]),
                     ),
             ),
+            if (widget.state.role == AppRole.rider)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
+                child: Row(children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () =>
+                          _quick('✅ Выполняю', RiderMessageKind.stopped),
+                      style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.green.shade800,
+                          side: BorderSide(color: Colors.green.shade400)),
+                      child: const Text('✅ Выполняю',
+                          style: TextStyle(fontSize: 12.5)),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () =>
+                          _quick('⚠️ Проблема', RiderMessageKind.broken),
+                      style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.orange.shade800,
+                          side: BorderSide(color: Colors.orange.shade400)),
+                      child: const Text('⚠️ Проблема',
+                          style: TextStyle(fontSize: 12.5)),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () =>
+                          _quick('🚨 Срочно', RiderMessageKind.emergency),
+                      style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.red.shade800,
+                          side: BorderSide(color: Colors.red.shade400)),
+                      child: const Text('🚨 Срочно',
+                          style: TextStyle(fontSize: 12.5)),
+                    ),
+                  ),
+                ]),
+              ),
             const Divider(height: 1),
             SafeArea(
               child: Padding(

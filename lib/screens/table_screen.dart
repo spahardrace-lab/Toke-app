@@ -186,11 +186,13 @@ class _TableScreenState extends State<TableScreen> {
             Expanded(
               child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.all(12),
+                padding: const EdgeInsets.fromLTRB(6, 8, 6, 8),
                 child: SingleChildScrollView(
                   child: DataTable(
-                    headingRowHeight: 46,
-                    columnSpacing: 18,
+                    headingRowHeight: 38,
+                    dataRowMinHeight: 40,
+                    columnSpacing: 10,
+                    horizontalMargin: 10,
                     columns: [
                       const DataColumn(label: Text("Команда")),
                       for (final c in serviced)
@@ -227,10 +229,12 @@ class _TableScreenState extends State<TableScreen> {
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   Text('${t.title} • ${state.kmFor(t)} км',
-                                      style: const TextStyle(fontWeight: FontWeight.bold)),
+                                      style: const TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 13)),
                                   Text(state.statusLabel(t),
                                       style: TextStyle(
-                                          fontSize: 11,
+                                          fontSize: 10.5,
                                           color: state.isWithdrawn(t)
                                               ? Colors.deepOrange.shade800
                                               : Colors.black54)),
@@ -282,7 +286,7 @@ class _TableScreenState extends State<TableScreen> {
       onLongPress:
           state.canEdit ? () => _timeSheet(team, cpId) : null,
       child: Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
       decoration: BoxDecoration(
         color: done ? Colors.green.shade50 : Colors.orange.shade50,
         borderRadius: BorderRadius.circular(6),
@@ -290,10 +294,10 @@ class _TableScreenState extends State<TableScreen> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(_stamp(v.arrival ?? "—"), style: const TextStyle(fontSize: 11.5)),
+          Text(_stamp(v.arrival ?? "—"), style: const TextStyle(fontSize: 11)),
           Text(v.departure == null ? "…" : _stamp(v.departure!),
               style: TextStyle(
-                  fontSize: 11.5,
+                  fontSize: 11,
                   fontWeight: FontWeight.bold,
                   color: done ? Colors.green.shade900 : Colors.orange.shade900)),
         ],

@@ -7,6 +7,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config.dart';
 import '../state/app_state.dart';
+import 'team_chat.dart';
 
 class RiderScreen extends StatefulWidget {
   final AppState state;
@@ -65,51 +66,6 @@ class _RiderScreenState extends State<RiderScreen> {
     await prefs.setString('toke_rider_imei_$memberIndex', imeiCtrl.text.trim());
     await prefs.setInt('toke_rider_member', memberIndex);
     if (teamId != null) await prefs.setString('toke_rider_team', teamId!);
-  }
-
-  Future<void> _addComment(BuildContext context, AppState state) async {
-    final id = teamId;
-    if (id == null) return;
-    final controller = TextEditingController();
-    final text = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text("Сообщение штабу"),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          maxLines: 4,
-          maxLength: 300,
-          decoration: const InputDecoration(
-            hintText: "Что случилось (полынья, травма…)?",
-            border: OutlineInputBorder(),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text("Отмена"),
-          ),
-          ElevatedButton.icon(
-            onPressed: () => Navigator.pop(dialogContext, controller.text),
-            icon: const Icon(Icons.send),
-            label: const Text("Отправить"),
-          ),
-        ],
-      ),
-    );
-    controller.dispose();
-    if (text == null || text.trim().isEmpty || !mounted) return;
-    await state.sendRiderComment(
-      teamId: id,
-      memberIndex: memberIndex,
-      comment: text,
-    );
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text("Комментарий отправлен штабу (без сети сохранён в очереди)."),
-      ));
-    }
   }
 
   @override
@@ -411,9 +367,15 @@ class _RiderScreenState extends State<RiderScreen> {
             const SizedBox(height: 14),
 
             OutlinedButton.icon(
-              onPressed: teamId == null ? null : () => _addComment(context, state),
-              icon: const Icon(Icons.comment_outlined),
-              label: const Text("Сообщить штабу"),
+              onPressed: teamId == null
+                  ? null
+                  : () => Navigator.of(context).push(MaterialPageRoute(
+                      builder: (_) =>
+                          TeamChatScreen(state: state, teamId: teamId!))),
+              icon: const Icon(Icons.chat_bubble_outline),
+              label: Text(teamId == null
+                  ? "Чат со штабом"
+                  : "Чат со штабом (${state.chatCountForTeam(teamId!)})"),
             ),
             const SizedBox(height: 8),
             OutlinedButton.icon(
@@ -614,11 +576,8 @@ class _RiderScreenState extends State<RiderScreen> {
   Widget _buildStaffNotices(BuildContext context, AppState state) {
     if (teamId == null) return const SizedBox.shrink();
     final notices = state.noticesForTeam(teamId!);
-    if (notices.isEmpty) return const SizedBox.shrink();
     final pendingUrgent = notices.where((notice) =>
         notice.urgent && !state.noticeAcknowledged(notice.id, teamId!)).toList();
-    final allUrgent = notices.where((notice) => notice.urgent).toList();
-    final regular = notices.where((notice) => !notice.urgent).toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -661,30 +620,41 @@ class _RiderScreenState extends State<RiderScreen> {
               ),
             ),
           ),
-        if (allUrgent.where((notice) =>
-                state.noticeAcknowledged(notice.id, teamId!)).isNotEmpty || regular.isNotEmpty)
-          Card(
-            child: ExpansionTile(
-              leading: const Icon(Icons.campaign_outlined),
-              title: Text('Сообщения штаба (${notices.length})'),
-              children: [
-                for (final notice in notices.take(20))
-                  ListTile(
-                    dense: true,
-                    leading: Icon(
-                      notice.urgent ? Icons.priority_high : Icons.info_outline,
-                      color: notice.urgent ? Colors.deepOrange : Colors.blueGrey,
-                    ),
-                    title: Text(notice.urgent ? 'СРОЧНО • ${notice.timeLabel}' : notice.timeLabel),
-                    subtitle: Text(notice.text),
-                    trailing: notice.urgent
-                        ? Icon(state.noticeAcknowledged(notice.id, teamId!) ? Icons.check_circle : Icons.mark_email_unread,
-                            color: state.noticeAcknowledged(notice.id, teamId!) ? Colors.green : Colors.red)
-                        : null,
+        Card(
+          child: ExpansionTile(
+            leading: const Icon(Icons.chat_bubble_outline),
+            title: Text('Чат со штабом (${state.chatCountForTeam(teamId!)})'),
+            children: [
+              for (final m in state.chatForTeam(teamId!).take(3))
+                ListTile(
+                  dense: true,
+                  leading: Icon(
+                    m.fromStaff
+                        ? Icons.campaign_outlined
+                        : Icons.person_outline,
+                    color: m.fromStaff ? Colors.blueGrey : Colors.black45,
+                    size: 20,
                   ),
-              ],
-            ),
+                  title: Text(m.fromStaff ? 'Штаб' : 'Команда',
+                      style: const TextStyle(
+                          fontSize: 12, fontWeight: FontWeight.w600)),
+                  subtitle: Text(m.text,
+                      maxLines: 2, overflow: TextOverflow.ellipsis),
+                ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 2, 14, 12),
+                child: OutlinedButton.icon(
+                  onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                          builder: (_) => TeamChatScreen(
+                              state: state, teamId: teamId!))),
+                  icon: const Icon(Icons.open_in_new, size: 18),
+                  label: const Text('Открыть весь чат'),
+                ),
+              ),
+            ],
           ),
+        ),
       ],
     );
   }
