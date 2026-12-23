@@ -200,6 +200,72 @@ class _MapScreenState extends State<MapScreen> {
       ? s.teams.where((t) => t.id == s.myTeamId)
       : s.teams;
 
+  /// Раскрывающийся список выбора команд для фильтра на карте —
+  /// вместо горизонтальной ленты чипов (на телефоне не влезала).
+  void _showTeamFilterSheet(BuildContext context, AppState state) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSt) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+                child: Row(children: [
+                  const Expanded(
+                      child: Text("Показать команды",
+                          style: TextStyle(
+                              fontSize: 15, fontWeight: FontWeight.bold))),
+                  TextButton(
+                    onPressed: () {
+                      state.clearTeamFilter();
+                      setSt(() {});
+                    },
+                    child: const Text("Все"),
+                  ),
+                ]),
+              ),
+              const Divider(height: 1),
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  children: [
+                    for (final t in _visibleTeams(state))
+                      CheckboxListTile(
+                        dense: true,
+                        controlAffinity: ListTileControlAffinity.leading,
+                        value: state.selectedTeamIds.contains(t.id),
+                        onChanged: (_) {
+                          state.toggleTeamFilter(t.id);
+                          setSt(() {});
+                        },
+                        title: Row(children: [
+                          CircleAvatar(
+                              backgroundColor: Color(t.colorValue),
+                              radius: 8),
+                          const SizedBox(width: 8),
+                          Expanded(
+                              child: Text("${t.title} • ${state.kmFor(t)} км",
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w600))),
+                        ]),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   /// Удаляет из вида только локальные линии; облачная GPS-история остаётся.
   Future<void> _exportDailyTrack(BuildContext context) async {
     final teams = _visibleTeams(state)
@@ -611,86 +677,32 @@ class _MapScreenState extends State<MapScreen> {
                 ],
               ),
             ),
-            // ── фильтр команд: чипы, быстрый выбор кто где идёт ──
+            // ── фильтр команд: компактная строка + раскрывающийся список ──
             Container(
               color: Colors.white,
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    child: Row(children: [
-                      const Icon(Icons.filter_alt, size: 16),
-                      const SizedBox(width: 6),
-                      const Expanded(
-                          child: Text("Показать команды:",
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.bold))),
-                      if (state.selectedTeamIds.isNotEmpty)
-                        TextButton(
-                          onPressed: state.clearTeamFilter,
-                          style: TextButton.styleFrom(
-                              padding: EdgeInsets.zero,
-                              minimumSize: const Size(0, 28)),
-                          child: Text(
-                              "все (${state.selectedTeamIds.length} выбрано)",
-                              style: const TextStyle(fontSize: 12)),
-                        ),
-                    ]),
-                  ),
-                  const SizedBox(height: 4),
-                  SizedBox(
-                    height: 40,
-                    child: ListView(
-                      scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.only(right: 6),
-                          child: FilterChip(
-                            label: Text("Все",
-                                style: TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    color: state.selectedTeamIds.isEmpty
-                                        ? Colors.white
-                                        : Colors.black87)),
-                            selected: state.selectedTeamIds.isEmpty,
-                            selectedColor: const Color(0xFF0E4A7A),
-                            onSelected: (_) => state.clearTeamFilter(),
-                          ),
-                        ),
-                        for (final t in _visibleTeams(state))
-                          Padding(
-                            padding: const EdgeInsets.only(right: 6),
-                            child: FilterChip(
-                              avatar: CircleAvatar(
-                                  backgroundColor: Color(t.colorValue),
-                                  radius: 8),
-                              label: Text(
-                                  "${t.title} • ${state.kmFor(t)} км",
-                                  style: TextStyle(
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w600,
-                                      color: state.selectedTeamIds
-                                              .contains(t.id)
-                                          ? Colors.white
-                                          : Colors.black87)),
-                              selected:
-                                  state.selectedTeamIds.contains(t.id),
-                              selectedColor: Color(t.colorValue),
-                              onSelected: (_) =>
-                                  state.toggleTeamFilter(t.id),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              child: Row(children: [
+                const Icon(Icons.filter_alt, size: 16),
+                const SizedBox(width: 6),
+                const Expanded(
+                    child: Text("Показать команды:",
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: 12.5, fontWeight: FontWeight.bold))),
+                OutlinedButton(
+                  onPressed: () => _showTeamFilterSheet(context, state),
+                  style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 4),
+                      minimumSize: const Size(0, 28),
+                      textStyle: const TextStyle(
+                          fontSize: 12, fontWeight: FontWeight.w600)),
+                  child: Text(state.selectedTeamIds.isEmpty
+                      ? "все команды"
+                      : "выбрано: ${state.selectedTeamIds.length}"),
+                ),
+              ]),
             ),
           ],
         );
