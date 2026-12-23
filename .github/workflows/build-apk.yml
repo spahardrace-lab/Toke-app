@@ -1,0 +1,75 @@
+name: Build APK
+
+# Сборка APK при каждом пуше: pub get → тесты → релиз-APK → артефакт.
+# APK забирается во вкладке Actions → запуск → Artifacts (файл TOKE-*.apk).
+# Для подписи нужен секрет TOKE_KEYSTORE_B64 (base64 toke-release.jks).
+
+on:
+  push:
+    branches: [main, 'release-*']
+    tags: ['v*']
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Show versions
+        run: flutter --version
+
+      - name: Get packages
+        run: flutter pub get
+
+      - name: Prepare release keystore
+        env:
+          KB64: ${{ secrets.TOKE_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KB64" ]; then
+            printf '%s' "$KB64" | tr -d '\n\r ' | base64 -d > android/app/toke-release.jks
+            echo "Keystore restored from secret TOKE_KEYSTORE_B64"
+          elif [ -f android/app/toke-release.jks ]; then
+            echo "Keystore found in repo"
+          else
+            echo "::error::Secret TOKE_KEYSTORE_B64 is not set. GitHub → Settings → Secrets and variables → Actions → New repository secret, name TOKE_KEYSTORE_B64, value = содержимое файла TOKE_KEYSTORE-B64.txt"
+            exit 1
+          fi
+
+      - name: Run tests
+        run: flutter test --no-pub
+
+      - name: Build APK
+        run: flutter build apk --release --no-pub --target-platform android-arm64 --no-tree-shake-icons
+
+      - name: Name artifact
+        run: |
+          V=$(sed -n "s/.*appVersion = '\([^']*\)'.*/\1/p" lib/config.dart | tr '+' '-')
+          cp build/app/outputs/flutter-apk/app-release.apk "TOKE-${V}-release.apk"
+          ls -la TOKE-*-release.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: toke-apk
+          path: TOKE-*-release.apk
+          if-no-files-found: error
+          retention-days: 90
