@@ -695,7 +695,7 @@ class _MapScreenState extends State<MapScreen> {
                   style: OutlinedButton.styleFrom(
                       padding: const EdgeInsets.symmetric(
                           horizontal: 10, vertical: 4),
-                      minimumSize: const Size(0, 28),
+                      minimumSize: const Size(0, 36),
                       textStyle: const TextStyle(
                           fontSize: 12, fontWeight: FontWeight.w600)),
                   child: Text(state.selectedTeamIds.isEmpty

@@ -154,6 +154,69 @@ class _RiderScreenState extends State<RiderScreen> {
             const SizedBox(height: 8),
             _buildStaffNotices(context, state),
             const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: tracking ? Colors.green.shade50 : Colors.grey.shade100,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                    color: tracking ? Colors.green : Colors.grey.shade300),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    tracking
+                        ? "Трекер работает • точек отправлено: ${state.riderPoints}"
+                        : "Трекер остановлен",
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  if (state.riderLastLat != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                          "Последняя точка: ${state.riderLastLat!.toStringAsFixed(5)}, "
+                          "${state.riderLastLng!.toStringAsFixed(5)}",
+                          style: const TextStyle(fontSize: 12)),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                          'Сохранять трек: каждые '
+                          '${AppConfig.riderIntervalSeconds} с'
+                          ' (ускоренно ${AppConfig.riderFastIntervalSeconds} с)'
+                          ' · опрос базы ${AppConfig.pollSeconds} с',
+                          style: const TextStyle(fontSize: 12)),
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      title: const Text('Отправлять в облако',
+                          style: TextStyle(fontSize: 13)),
+                      subtitle: const Text(
+                          'GPS-точки уходят в базу — их видно на карте штаба',
+                          style: TextStyle(fontSize: 11)),
+                      value: state.uploadTrackEnabled,
+                      onChanged: state.setUploadTrack,
+                    ),
+                  if (message != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(message!,
+                          style: const TextStyle(
+                              fontSize: 12, color: Colors.red)),
+                    ),
+                  if (team.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(
+                          "Команда: ${team.first.title} • ${state.statusLabel(team.first)}",
+                          style: const TextStyle(fontSize: 12)),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
             Card(
               child: ExpansionTile(
                 initiallyExpanded: false,
@@ -227,9 +290,6 @@ class _RiderScreenState extends State<RiderScreen> {
                 ],
               ),
             ),
-            const SizedBox(height: 14),
-            // Сам список заканчивается над липкой кнопкой, чтобы её не перекрывать.
-            const SizedBox(height: 76),
             const SizedBox(height: 8),
             Card(
               child: ListTile(
@@ -302,82 +362,6 @@ class _RiderScreenState extends State<RiderScreen> {
               ),
             ),
             const SizedBox(height: 8),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: tracking ? Colors.green.shade50 : Colors.grey.shade100,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(
-                    color: tracking ? Colors.green : Colors.grey.shade300),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    tracking
-                        ? "Трекер работает • точек отправлено: ${state.riderPoints}"
-                        : "Трекер остановлен",
-                    style: const TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                  if (state.riderLastLat != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Text(
-                          "Последняя точка: ${state.riderLastLat!.toStringAsFixed(5)}, "
-                          "${state.riderLastLng!.toStringAsFixed(5)}",
-                          style: const TextStyle(fontSize: 12)),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Text(
-                          'Сохранять трек: каждые '
-                          '${AppConfig.riderIntervalSeconds} с'
-                          ' (ускоренно ${AppConfig.riderFastIntervalSeconds} с)'
-                          ' · опрос базы ${AppConfig.pollSeconds} с',
-                          style: const TextStyle(fontSize: 12)),
-                    ),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      dense: true,
-                      title: const Text('Отправлять в облако',
-                          style: TextStyle(fontSize: 13)),
-                      subtitle: const Text(
-                          'GPS-точки уходят в базу — их видно на карте штаба',
-                          style: TextStyle(fontSize: 11)),
-                      value: state.uploadTrackEnabled,
-                      onChanged: state.setUploadTrack,
-                    ),
-                  if (message != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 6),
-                      child: Text(message!,
-                          style: const TextStyle(
-                              fontSize: 12, color: Colors.red)),
-                    ),
-                  if (team.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 6),
-                      child: Text(
-                          "Команда: ${team.first.title} • ${state.statusLabel(team.first)}",
-                          style: const TextStyle(fontSize: 12)),
-                    ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 14),
-
-            OutlinedButton.icon(
-              onPressed: teamId == null
-                  ? null
-                  : () => Navigator.of(context).push(MaterialPageRoute(
-                      builder: (_) =>
-                          TeamChatScreen(state: state, teamId: teamId!))),
-              icon: const Icon(Icons.chat_bubble_outline),
-              label: Text(teamId == null
-                  ? "Чат со штабом"
-                  : "Чат со штабом (${state.chatCountForTeam(teamId!)})"),
-            ),
-            const SizedBox(height: 8),
             OutlinedButton.icon(
               onPressed:
                   teamId == null ? null : () => _exportMyGpx(context, state),
@@ -390,6 +374,8 @@ class _RiderScreenState extends State<RiderScreen> {
               "как только появится связь.",
               style: TextStyle(fontSize: 12, color: Colors.black54),
             ),
+            // Запас над липкой кнопкой старт/стоп, чтобы хвост списка не прятался.
+            const SizedBox(height: 76),
           ],
         ),
             // ── липкая кнопка: не надо листать вверх, чтобы управлять трекером ──

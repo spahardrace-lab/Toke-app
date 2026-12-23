@@ -83,7 +83,7 @@ class UpdateBanner extends StatelessWidget {
                     onPressed: () => updates.skipThisVersion(),
                     style: TextButton.styleFrom(
                         padding: const EdgeInsets.symmetric(horizontal: 8),
-                        minimumSize: const Size(0, 34)),
+                        minimumSize: const Size(0, 40)),
                     child: const Text('Позже', style: TextStyle(fontSize: 12)),
                   ),
                 if (!downloading)
@@ -91,7 +91,7 @@ class UpdateBanner extends StatelessWidget {
                     onPressed: () => updates.downloadAndInstall(),
                     style: FilledButton.styleFrom(
                         padding: const EdgeInsets.symmetric(horizontal: 12),
-                        minimumSize: const Size(0, 34)),
+                        minimumSize: const Size(0, 40)),
                     child: Text(ready ? 'Открыть' : 'Обновить',
                         style: const TextStyle(fontSize: 12)),
                   ),
