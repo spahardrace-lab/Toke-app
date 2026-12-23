@@ -23,6 +23,7 @@ class ResultsPrintScreen extends StatefulWidget {
 class _ResultsPrintScreenState extends State<ResultsPrintScreen> {
   String _category = 'all';
   bool _detailed = false;
+  bool _interim = true;
   bool _busy = false;
 
   static const Map<String, String> _categories = {
@@ -64,6 +65,9 @@ class _ResultsPrintScreenState extends State<ResultsPrintScreen> {
     return '${_detailed ? 'checkpoint_protocol' : 'results'}_${category}_$day';
   }
 
+  int _finishedCount(List<Team> teams) =>
+      teams.where((t) => t.status.startsWith('Финиш')).length;
+
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
@@ -72,6 +76,8 @@ class _ResultsPrintScreenState extends State<ResultsPrintScreen> {
         final state = widget.state;
         final teams = _orderedTeams(state);
         final checkpoints = state.checkpoints;
+        final finished = _finishedCount(teams);
+        final allDone = finished >= teams.length;
         return ListView(
           padding: const EdgeInsets.all(16),
           children: [
@@ -128,20 +134,56 @@ class _ResultsPrintScreenState extends State<ResultsPrintScreen> {
                         : 'Место, номер, команда, участники, зачёт, пройденное расстояние и статус.',
                     style: const TextStyle(color: Colors.black54, fontSize: 12),
                   ),
+                  const SizedBox(height: 6),
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    title: const Text('Промежуточная ведомость',
+                        style: TextStyle(fontSize: 13.5)),
+                    subtitle: Text(
+                      _interim
+                          ? 'Для промежуточной ведомости данные берутся по состоянию на сейчас.'
+                          : 'Итоговая: все команды зачёта должны быть на финише.',
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+                    value: _interim,
+                    onChanged: _busy
+                        ? null
+                        : (v) => setState(() => _interim = v ?? true),
+                  ),
+                  if (!_interim && !allDone)
+                    Text(
+                      'Итоговая станет доступна, когда все команды зачёта на финише. '
+                      'Сейчас: $finished из ${teams.length}.',
+                      style: TextStyle(
+                          color: Colors.orange.shade900, fontSize: 12),
+                    ),
                   const SizedBox(height: 14),
                   Wrap(spacing: 10, runSpacing: 10, children: [
                     FilledButton.icon(
-                      onPressed: _busy || teams.isEmpty ? null : () => _run(_printPdf),
+                      onPressed: _busy ||
+                              teams.isEmpty ||
+                              (!_interim && !allDone)
+                          ? null
+                          : () => _run(_printPdf),
                       icon: const Icon(Icons.print),
                       label: const Text('Печать / PDF'),
                     ),
                     OutlinedButton.icon(
-                      onPressed: _busy || teams.isEmpty ? null : () => _run(_sharePdf),
+                      onPressed: _busy ||
+                              teams.isEmpty ||
+                              (!_interim && !allDone)
+                          ? null
+                          : () => _run(_sharePdf),
                       icon: const Icon(Icons.picture_as_pdf_outlined),
                       label: const Text('Отправить PDF'),
                     ),
                     OutlinedButton.icon(
-                      onPressed: _busy || teams.isEmpty ? null : () => _run(_shareExcel),
+                      onPressed: _busy ||
+                              teams.isEmpty ||
+                              (!_interim && !allDone)
+                          ? null
+                          : () => _run(_shareExcel),
                       icon: const Icon(Icons.table_view_outlined),
                       label: const Text('Выгрузить Excel'),
                     ),

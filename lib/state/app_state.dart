@@ -214,6 +214,7 @@ class AppState extends ChangeNotifier {
 
   // ── расхождение часов телефона и сервера (секунд, сервер − телефон) ──
   int? clockSkewSeconds;
+  bool _skewLogged = false;
 
   // ── дата первого дня гонки, выставленная организатором ──
   DateTime? raceStartDate;
@@ -320,6 +321,8 @@ class AppState extends ChangeNotifier {
   bool markFeedbackEnabled = true;
   /// Авто-бэкап ведомости в Supabase (событие kind=13) после отметок.
   bool backupEnabled = true;
+  /// Отправлять GPS-точки бойца в облако (kind5); локальный трек считается всегда.
+  bool uploadTrackEnabled = true;
   DateTime? lastBackupAt;
   DateTime? _lastBackupAttempt;
 
@@ -417,6 +420,8 @@ class AppState extends ChangeNotifier {
       if (savedFeedback != null) markFeedbackEnabled = savedFeedback;
       final savedBackup = prefs.getBool('toke_backup_visits');
       if (savedBackup != null) backupEnabled = savedBackup;
+      final savedUpload = prefs.getBool('toke_upload_track');
+      if (savedUpload != null) uploadTrackEnabled = savedUpload;
 
       final rawQueue = prefs.getString('toke_pending_queue');
       if (rawQueue != null) {
@@ -816,14 +821,37 @@ class AppState extends ChangeNotifier {
         int.parse(m.group(6)!));
   }
 
+  /// Заголовок Date из ответа базы: подтягиваем часы телефона по серверу
+  /// и пишем в журнал один раз за сеанс (чтобы не засорять лог).
+  void _syncSkewFromHeader(String? raw) {
+    if (raw == null) return;
+    final server = _parseRfc1123(raw);
+    if (server == null) return;
+    final skew = server.difference(DateTime.now().toUtc()).inSeconds;
+    if (skew.abs() < 60 || clockSkewSeconds == skew) return;
+    clockSkewSeconds = skew;
+    if (!_skewLogged) {
+      _skewLogged = true;
+      logEntries.insert(
+          0,
+          '$liveClockLabel — время отметок подтянуто по серверу. '
+          'Поправьте дату и время в настройках телефона.');
+      _trimLog();
+      notifyListeners();
+    }
+  }
+
   /// Предупреждение о сбитых часах (пусто — всё в порядке).
   String get clockSkewWarning {
     final skew = clockSkewSeconds;
     if (skew == null || skew.abs() < 60) return '';
     final mins = skew.abs() ~/ 60;
     final sign = skew > 0 ? '+' : '-';
+    final now = moscowNow;
+    final hh = now.hour.toString().padLeft(2, '0');
+    final mm = now.minute.toString().padLeft(2, '0');
     return 'Время устройства не по серверу: расхождение $sign$mins мин. '
-        'Журнал может смещаться — сверьте часы.';
+        'Журнал может смещаться — сверьте часы. МСК (сейчас $hh:$mm).';
   }
 
   /// Метка времени для базы: ISO-8601 с явным смещением +03:00.
@@ -2026,7 +2054,8 @@ class AppState extends ChangeNotifier {
     if (_odometerTeamId == teamId && _odometerMemberIndex == memberIndex) {
       riderDistanceKm = distanceKm;
     }
-    pendingQueue.add({
+    if (uploadTrackEnabled)
+      pendingQueue.add({
       'team_id': teamId,
       'cp_id': 0,
       'kind': 5, // GPS-точка
@@ -2737,6 +2766,7 @@ class AppState extends ChangeNotifier {
     for (var i = 1; i <= attempts; i++) {
       try {
         final res = await run().timeout(const Duration(seconds: 20));
+        _syncSkewFromHeader(res.headers['date']);
         if (res.statusCode < 500) {
           if (!netOk) {
             netOk = true;
@@ -2787,6 +2817,15 @@ class AppState extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool('toke_mark_feedback', v);
+    } catch (_) {}
+  }
+
+  Future<void> setUploadTrack(bool v) async {
+    uploadTrackEnabled = v;
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('toke_upload_track', v);
     } catch (_) {}
   }
 

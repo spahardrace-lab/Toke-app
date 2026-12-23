@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -16,6 +17,9 @@ class RiderScreen extends StatefulWidget {
 }
 
 class _RiderScreenState extends State<RiderScreen> {
+  /// Удержание кнопки стопа:2 секунды — пауза, раньше — запись продолжается.
+  Timer? _stopHoldTimer;
+  bool _holdingStop = false;
   bool _odometerAsked = false;
   final imeiCtrl = TextEditingController();
   String? teamId;
@@ -110,6 +114,7 @@ class _RiderScreenState extends State<RiderScreen> {
 
   @override
   void dispose() {
+    _stopHoldTimer?.cancel();
     imeiCtrl.dispose();
     super.dispose();
   }
@@ -298,8 +303,8 @@ class _RiderScreenState extends State<RiderScreen> {
                     "Работает с погашенным экраном; уведомление в шторке — норма",
                     style: TextStyle(fontSize: 11.5)),
                 childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
-                children: const [
-                  Align(
+                children: [
+                  const Align(
                     alignment: Alignment.centerLeft,
                     child: Text(
                       "• Можно убрать телефон в карман: экран гаснет, "
@@ -308,9 +313,34 @@ class _RiderScreenState extends State<RiderScreen> {
                       "его не надо закрывать.\n"
                       "• Запись возобновляется автоматически, если трекер был "
                       "включён до перезапуска телефона.\n"
+                      "• Запись идёт в фоне. Запись не зависит от роли и экрана.\n"
                       "• Километраж считается с начала гонки и сохраняется.",
                       style: TextStyle(fontSize: 12.5),
                     ),
+                  ),
+                  const SizedBox(height: 6),
+                  OutlinedButton.icon(
+                    onPressed: () => showDialog<void>(
+                      context: context,
+                      builder: (ctx) => AlertDialog(
+                        title: const Text('Без ограничений батареи'),
+                        content: const Text(
+                            'Android может останавливать GPS в фоне. Разрешите '
+                            'приложению работать без ограничений батареи:\n\n'
+                            'Настройки телефона → Приложения → TOKE → Батарея → '
+                            '«Без ограничений» (или «Не ограничивать»).\n\n'
+                            'После этого уведомление трекера не будет гаснуть.'),
+                        actions: [
+                          TextButton(
+                              onPressed: () => Navigator.pop(ctx),
+                              child: const Text('Понятно')),
+                        ],
+                      ),
+                    ),
+                    icon: const Icon(Icons.battery_saver_outlined, size: 18),
+                    label: const Text(
+                        'Разрешить работу без ограничений батареи',
+                        style: TextStyle(fontSize: 12.5)),
                   ),
                 ],
               ),
@@ -340,6 +370,26 @@ class _RiderScreenState extends State<RiderScreen> {
                           "Последняя точка: ${state.riderLastLat!.toStringAsFixed(5)}, "
                           "${state.riderLastLng!.toStringAsFixed(5)}",
                           style: const TextStyle(fontSize: 12)),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                          'Сохранять трек: каждые '
+                          '${AppConfig.riderIntervalSeconds} с'
+                          ' (ускоренно ${AppConfig.riderFastIntervalSeconds} с)'
+                          ' · опрос базы ${AppConfig.pollSeconds} с',
+                          style: const TextStyle(fontSize: 12)),
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      title: const Text('Отправлять в облако',
+                          style: TextStyle(fontSize: 13)),
+                      subtitle: const Text(
+                          'GPS-точки уходят в базу — их видно на карте штаба',
+                          style: TextStyle(fontSize: 11)),
+                      value: state.uploadTrackEnabled,
+                      onChanged: state.setUploadTrack,
                     ),
                   if (message != null)
                     Padding(
@@ -421,7 +471,35 @@ class _RiderScreenState extends State<RiderScreen> {
                       ),
                       const SizedBox(width: 10),
                     ],
-                    ElevatedButton.icon(
+                    GestureDetector(
+                      onLongPressStart: tracking
+                          ? (_) {
+                              // Удержание2 секунды = пауза (флаг riderPaused:
+                              // авто-возобновления не будет). Раньше отпустили —
+                              // запись продолжается.
+                              setState(() => _holdingStop = true);
+                              _stopHoldTimer =
+                                  Timer(const Duration(seconds: 2), () {
+                                _stopHoldTimer = null;
+                                state.pauseRiderTracking();
+                                setState(() {
+                                  _holdingStop = false;
+                                  message = "Трекер поставлен на паузу "
+                                      "(точек: ${state.riderPoints})";
+                                });
+                              });
+                            }
+                          : null,
+                      onLongPressEnd: tracking
+                          ? (_) {
+                              if (_stopHoldTimer != null) {
+                                _stopHoldTimer!.cancel();
+                                _stopHoldTimer = null;
+                                setState(() => _holdingStop = false);
+                              }
+                            }
+                          : null,
+                      child: ElevatedButton.icon(
                       style: ElevatedButton.styleFrom(
                         backgroundColor:
                             tracking ? Colors.red : const Color(0xFF0E4A7A),
@@ -440,24 +518,18 @@ class _RiderScreenState extends State<RiderScreen> {
                             memberIndex: memberIndex);
                         setState(() => message = err);
                       },
-                      onLongPress: tracking
-                          ? () {
-                              // Удержание = пауза (флаг riderPaused:
-                              // авто-возобновления не будет).
-                              state.pauseRiderTracking();
-                              setState(() => message =
-                                  "Трекер поставлен на паузу (точек: ${state.riderPoints})");
-                            }
-                          : null,
                       icon: Icon(tracking ? Icons.stop : Icons.play_arrow),
                       label: Text(
                           tracking
-                              ? "Остановить трекер • удерживать 2 с"
+                              ? (_holdingStop
+                                  ? "Отпустите, чтобы продолжить запись"
+                                  : "Остановить трекер • удерживать 2 с")
                               : (state.riderPaused && !tracking)
                                   ? "Вернуть запись (продолжить)"
                                   : "Запустить GPS-трекер",
                           style: const TextStyle(
                               fontWeight: FontWeight.bold, fontSize: 13)),
+                    ),
                     ),
                   ],
                 ),

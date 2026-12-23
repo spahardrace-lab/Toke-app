@@ -148,6 +148,24 @@ Future<void> showCpEditor(BuildContext context, AppState state, [int? cpId]) asy
                             border: OutlineInputBorder())),
                   ),
                 ]),
+                const SizedBox(height: 2),
+                const Text(
+                    "впишите координаты с карты или навигатора. Оставьте как есть, чтобы взять точку трекера.",
+                    style: TextStyle(fontSize: 11.5, color: Colors.black54)),
+                TextButton.icon(
+                  onPressed: state.riderLastLat == null ||
+                          state.riderLastLng == null
+                      ? null
+                      : () => setSt(() {
+                            latCtrl.text =
+                                state.riderLastLat!.toStringAsFixed(6);
+                            lngCtrl.text =
+                                state.riderLastLng!.toStringAsFixed(6);
+                          }),
+                  icon: const Icon(Icons.gps_fixed, size: 16),
+                  label: const Text("Взять точку трекера",
+                      style: TextStyle(fontSize: 12.5)),
+                ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text("Есть судья на КП"),

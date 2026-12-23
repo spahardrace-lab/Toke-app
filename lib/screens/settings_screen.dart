@@ -116,6 +116,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           "${state.remoteCpsCount} КП",
                           style: const TextStyle(fontSize: 12)),
                     ),
+                  if (state.clockSkewWarning.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(state.clockSkewWarning,
+                          style: TextStyle(
+                              fontSize: 12, color: Colors.orange.shade900)),
+                    ),
                   if (state.lastSyncStatus != null)
                     Padding(
                       padding: const EdgeInsets.only(top: 4),
@@ -513,6 +520,88 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ),
           ),
+          // ─────────── рамки времени (старт и движение) ───────────
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Рамки времени (по Москве)',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    title: const Text('Применять рамки времени'),
+                    subtitle: const Text('Старт и движение — по расписанию'),
+                    value: state.scheduleEnabled,
+                    onChanged: (v) => state.setRaceSchedule(enabled: v),
+                  ),
+                  if (!state.scheduleEnabled) ...[
+                    const Text('Рамки времени выключены',
+                        style: TextStyle(
+                            fontSize: 12, color: Colors.black54)),
+                    const SizedBox(height: 6),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: () =>
+                            state.setRaceSchedule(enabled: true),
+                        icon: const Icon(Icons.schedule, size: 18),
+                        label: const Text('Включить рамки времени'),
+                      ),
+                    ),
+                  ] else ...[
+                    Text(
+                      'Рамки: старт ${state.startOpenLabel}–${state.startCloseLabel}'
+                      ' · движение ${state.moveWindowLabel}',
+                      style: const TextStyle(fontSize: 12.5),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'МСК (сейчас ${state.moscowNow.hour.toString().padLeft(2, '0')}:'
+                      '${state.moscowNow.minute.toString().padLeft(2, '0')})',
+                      style: const TextStyle(
+                          fontSize: 12, color: Colors.black54),
+                    ),
+                    const Divider(height: 16),
+                    _scheduleRow(
+                        context, state, 'Старт: открытие',
+                        state.startOpenLabel,
+                        (v) => state.setRaceSchedule(startOpen: v)),
+                    _scheduleRow(
+                        context, state, 'Старт: закрытие',
+                        state.startCloseLabel,
+                        (v) => state.setRaceSchedule(startClose: v)),
+                    _scheduleRow(
+                        context, state, 'Выход (движение) с',
+                        state.moveWindowLabel.split('–').first,
+                        (v) => state.setRaceSchedule(moveFrom: v)),
+                    const Padding(
+                      padding: EdgeInsets.only(left: 14, bottom: 2),
+                      child: Text('МСК. Время выхода можно поставить вручную.',
+                          style: TextStyle(
+                              fontSize: 11.5, color: Colors.black54)),
+                    ),
+                    _scheduleRow(
+                        context, state, 'Выход (движение) до',
+                        state.moveWindowLabel.split('–').last,
+                        (v) => state.setRaceSchedule(moveTo: v)),
+                    if (_moveStatus(state).isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(_moveStatus(state),
+                          style: TextStyle(
+                              fontSize: 12,
+                              color: _moveStatus(state)
+                                      .startsWith('Движение запрещено')
+                                  ? Colors.orange.shade900
+                                  : Colors.black54)),
+                    ],
+                  ],
+                ],
+              ),
+            ),
+          ),
           const SizedBox(height: 20),
           const Divider(),
           TextButton.icon(
@@ -540,6 +629,50 @@ class _SettingsScreenState extends State<SettingsScreen> {
             label: const Text("Сбросить команды и КП к официальным"),
           ),
         ],
+      ),
+    );
+  }
+
+  /// Статус движения: до окна — когда разрешено, после — что окно закрыто.
+  String _moveStatus(AppState state) {
+    if (!state.scheduleEnabled) return '';
+    final now = state.moscowMinutesOfDay();
+    final parts = state.moveWindowLabel.split('–');
+    int toMin(String s) {
+      final hm = s.split(':');
+      return int.parse(hm[0]) * 60 + int.parse(hm[1]);
+    }
+    if (now < toMin(parts.first)) return 'Движение разрешено с ${parts.first}';
+    if (now >= toMin(parts.last)) {
+      return 'Движение запрещено: окно ${state.moveWindowLabel}';
+    }
+    return '';
+  }
+
+  Widget _scheduleRow(
+    BuildContext context,
+    AppState state,
+    String title,
+    String value,
+    Future<void> Function(int) save,
+  ) {
+    return ListTile(
+      dense: true,
+      contentPadding: EdgeInsets.zero,
+      title: Text(title, style: const TextStyle(fontSize: 13.5)),
+      trailing: TextButton(
+        onPressed: () async {
+          final parts = value.split('–').first.split(':');
+          final t = await showTimePicker(
+            context: context,
+            initialTime: TimeOfDay(
+                hour: int.parse(parts[0]), minute: int.parse(parts[1])),
+          );
+          if (t == null) return;
+          await save(t.hour * 60 + t.minute);
+        },
+        child:
+            Text(value, style: const TextStyle(fontWeight: FontWeight.w600)),
       ),
     );
   }
