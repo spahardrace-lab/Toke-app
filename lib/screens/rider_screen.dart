@@ -269,6 +269,25 @@ class _RiderScreenState extends State<RiderScreen> {
             ),
             const SizedBox(height: 8),
             Card(
+              key: const Key('rider_max_speed'),
+              child: ListTile(
+                leading: const CircleAvatar(
+                  backgroundColor: Color(0xFFFFF1E0),
+                  child: Icon(Icons.speed, color: Color(0xFFB35C00)),
+                ),
+                title: const Text("Максимальная скорость",
+                    style: TextStyle(fontWeight: FontWeight.w600)),
+                subtitle: Text(
+                    "За сегодня; сейчас ${state.riderSpeedKmh.toStringAsFixed(1)} км/ч. "
+                    "Чем выше скорость, тем чаще пишутся точки."),
+                trailing: Text(
+                  "${state.riderMaxSpeedKmh.toStringAsFixed(1)} км/ч",
+                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Card(
               margin: EdgeInsets.zero,
               child: ExpansionTile(
                 dense: true,

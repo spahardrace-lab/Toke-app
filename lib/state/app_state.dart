@@ -14,6 +14,7 @@ import '../config.dart';
 import '../data/toke_data.dart';
 import '../models/models.dart';
 import 'gps_filter.dart';
+import 'track_window.dart';
 
 /// Результат дневной выгрузки GPS-трека.
 class DailyTrackExport {
@@ -21,12 +22,15 @@ class DailyTrackExport {
   final double kilometers;
   final int pointCount;
   final Map<int, double> memberKilometers;
+  /// Максимальная скорость за выгруженный день, км/ч (0 — данных нет).
+  final double maxSpeedKmh;
 
   const DailyTrackExport({
     required this.gpx,
     required this.kilometers,
     required this.pointCount,
     required this.memberKilometers,
+    this.maxSpeedKmh = 0,
   });
 }
 
@@ -279,6 +283,25 @@ class AppState extends ChangeNotifier {
   final Map<String, Map<int, List<LatLng>>> liveMemberTracks = {};
   /// Команды, у которых пользователь очистил только нарисованную линию.
   final Set<String> clearedTrackDisplay = {};
+
+  /// С какого момента показывать трек команды (ручное «начать новый трек»).
+  /// Хранится в prefs: после перезапуска старые линии не возвращаются.
+  final Map<String, DateTime> trackVisibleFrom = {};
+
+  /// «Каждый день новый трек»: в 00:00 линия начинается заново.
+  bool dailyTrackReset = true;
+
+  /// Максимальная скорость за текущие сутки, км/ч: команда → участник.
+  final Map<String, Map<int, double>> memberMaxSpeedKmh = {};
+
+  /// Максимальная скорость своего участника (экран всадника), км/ч.
+  double riderMaxSpeedKmh = 0;
+
+  /// Текущая скорость своего участника, км/ч — видно, почему точки чаще.
+  double riderSpeedKmh = 0;
+
+  /// Сутки, к которым относится текущий максимум скорости.
+  String? _maxSpeedDay;
   final Map<String, Map<int, LatLng>> lastMemberFix = {};
   /// Время последнего фикса каждого отдельного участника.
   final Map<String, Map<int, DateTime>> lastMemberFixAt = {};
@@ -397,6 +420,43 @@ class AppState extends ChangeNotifier {
         (layer) => layer.name == savedLayer,
         orElse: () => MapLayerType.offlineRoads,
       );
+      // Окно показа трека: ручная отсечка + режим «каждый день новый».
+      dailyTrackReset = prefs.getBool('toke_track_daily_reset') ?? true;
+      final rawVisibleFrom = prefs.getString('toke_track_visible_from');
+      if (rawVisibleFrom != null) {
+        try {
+          final decoded = jsonDecode(rawVisibleFrom) as Map<String, dynamic>;
+          for (final e in decoded.entries) {
+            final at = DateTime.tryParse(e.value.toString());
+            if (at != null) trackVisibleFrom[e.key] = at;
+          }
+        } catch (_) {}
+      }
+      // Максимум скорости текущих суток.
+      final rawMax = prefs.getString('toke_max_speed_v1');
+      if (rawMax != null) {
+        try {
+          final decoded = jsonDecode(rawMax) as Map<String, dynamic>;
+          final day = decoded['day']?.toString();
+          final today = TrackWindow.dayKey(DateTime.now());
+          if (day == today) {
+            _maxSpeedDay = day;
+            final data = (decoded['data'] as Map?) ?? {};
+            for (final team in data.entries) {
+              final per = (team.value as Map?) ?? {};
+              final map = <int, double>{};
+              for (final m in per.entries) {
+                final idx = int.tryParse(m.key.toString());
+                final v = (m.value as num?)?.toDouble();
+                if (idx != null && v != null) map[idx] = v;
+              }
+              memberMaxSpeedKmh[team.key.toString()] = map;
+            }
+            riderMaxSpeedKmh = memberMaxSpeedKmh[riderTeamId]?[riderMemberIndex] ?? 0;
+          }
+        } catch (_) {}
+      }
+
       final savedEventCursor = prefs.getInt('toke_events_cursor');
       // Курсор на диске НЕ восстанавливаем: после перезапуска история
       // проигрывается с нуля, иначе старые отметки не доезжают (см. restart).
@@ -2060,6 +2120,8 @@ class AppState extends ChangeNotifier {
       notifyListeners();
       return false;
     }
+    // Максимальная скорость: считаем по уже отфильтрованной точке.
+    await _noteSpeed(teamId, memberIndex, speedMps);
     final prefs = await SharedPreferences.getInstance();
     final odoKmKey = _odometerPref(teamId, memberIndex, 'km');
     final odoLatKey = _odometerPref(teamId, memberIndex, 'lat');
@@ -2102,6 +2164,11 @@ class AppState extends ChangeNotifier {
       'fix_at': pointAt.toIso8601String(),
       'accuracy_m': accuracyM,
       'speed_mps': speedMps,
+      // Максимум за сутки на момент точки — штаб видит его из базы.
+      'max_speed_kmh': memberMaxSpeed(teamId, memberIndex) > 0
+          ? double.parse(
+              memberMaxSpeed(teamId, memberIndex).toStringAsFixed(1))
+          : null,
       'heading_deg': headingDeg,
       'altitude_m': altitudeM,
       'created_at': stampIso,
@@ -3016,11 +3083,130 @@ class AppState extends ChangeNotifier {
 
   /// Скрывает накопленную линию только в оперативной памяти. Данные events
   /// в Supabase не изменяются; новые GPS-точки снова появятся на карте.
-  void clearDisplayedTrack(String teamId) {
-    liveTracks[teamId]?.clear();
-    liveMemberTracks[teamId]?.clear();
-    clearedTrackDisplay.add(teamId);
+  /// «Начать новый трек»: линия обнуляется и старые точки больше не
+  /// подгружаются — ни сейчас, ни после перезапуска (отсечка живёт в prefs).
+  /// В Supabase данные НЕ удаляются: их можно забрать экспортом GPX за день.
+  Future<void> newTrack({Iterable<String>? teamIds}) async {
+    final ids = (teamIds ?? teams.map((t) => t.id)).toList();
+    if (ids.isEmpty) return;
+    final now = DateTime.now();
+    for (final id in ids) {
+      trackVisibleFrom[id] = now;
+      liveTracks[id]?.clear();
+      liveMemberTracks[id]?.clear();
+      clearedTrackDisplay.add(id);
+      memberMaxSpeedKmh.remove(id);
+    }
+    riderMaxSpeedKmh = 0;
+    await _persistTrackWindow();
+    logEntries.insert(
+        0, "$liveClockLabel — трек начат заново (${ids.length} ком.), старые точки скрыты");
+    _trimLog();
     notifyListeners();
+  }
+
+  /// Совместимость: старое название кнопки «Очистить линии».
+  Future<void> clearDisplayedTrack(String teamId) => newTrack(teamIds: [teamId]);
+
+  /// Показать всю историю (снять ручную и ежедневную отсечку).
+  Future<void> showFullTrackHistory({Iterable<String>? teamIds}) async {
+    final ids = (teamIds ?? teams.map((t) => t.id)).toList();
+    final epoch = DateTime.fromMillisecondsSinceEpoch(0);
+    for (final id in ids) {
+      trackVisibleFrom[id] = epoch;
+      clearedTrackDisplay.remove(id);
+    }
+    dailyTrackReset = false;
+    await _persistTrackWindow();
+    logEntries.insert(0, "$liveClockLabel — показана вся история трека");
+    _trimLog();
+    notifyListeners();
+  }
+
+  /// Включить/выключить «каждый день новый трек».
+  Future<void> setDailyTrackReset(bool value) async {
+    dailyTrackReset = value;
+    await _persistTrackWindow();
+    notifyListeners();
+  }
+
+  /// С какого момента рисуем трек команды.
+  DateTime trackCutoff(String teamId) => TrackWindow.cutoff(
+        manual: trackVisibleFrom[teamId],
+        daily: dailyTrackReset,
+      );
+
+  /// Видна ли точка трека (по времени GPS-фикса).
+  bool isTrackPointVisible(String teamId, DateTime? at) =>
+      TrackWindow.visible(trackCutoff(teamId), at);
+
+  /// Максимальная скорость команды за сутки, км/ч (0 — данных нет).
+  double teamMaxSpeedKmh(String teamId) {
+    _ensureMaxSpeedDay();
+    final perMember = memberMaxSpeedKmh[teamId];
+    if (perMember == null || perMember.isEmpty) return 0;
+    return perMember.values.reduce((a, b) => a > b ? a : b);
+  }
+
+  /// Максимальная скорость отдельного участника, км/ч.
+  double memberMaxSpeed(String teamId, int memberIndex) {
+    _ensureMaxSpeedDay();
+    return memberMaxSpeedKmh[teamId]?[memberIndex] ?? 0;
+  }
+
+  Future<void> _persistTrackWindow() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('toke_track_daily_reset', dailyTrackReset);
+    await prefs.setString(
+        'toke_track_visible_from',
+        jsonEncode(trackVisibleFrom
+            .map((k, v) => MapEntry(k, v.toIso8601String()))));
+  }
+
+  /// Максимум скорости — за текущие сутки; в полночь начинается заново.
+  void _ensureMaxSpeedDay() {
+    final day = TrackWindow.dayKey(DateTime.now());
+    if (_maxSpeedDay == day) return;
+    _maxSpeedDay = day;
+    memberMaxSpeedKmh.clear();
+    riderMaxSpeedKmh = 0;
+  }
+
+  /// Учесть скорость принятой точки в максимуме.
+  Future<void> _noteSpeed(
+      String teamId, int memberIndex, double? speedMps) async {
+    if (speedMps == null || !speedMps.isFinite || speedMps <= 0) return;
+    _ensureMaxSpeedDay();
+    final perMember = memberMaxSpeedKmh.putIfAbsent(teamId, () => {});
+    final before = perMember[memberIndex] ?? 0;
+    final after = TrackWindow.maxSpeedKmh(before, speedMps,
+        limitKmh: AppConfig.maxPlausibleSpeedKmh);
+    if (after <= before) return;
+    perMember[memberIndex] = after;
+    if (_odometerTeamId == teamId && _odometerMemberIndex == memberIndex) {
+      riderMaxSpeedKmh = after;
+    }
+    await _persistMaxSpeed();
+  }
+
+  /// Максимум, пришедший из базы (только в памяти — он там уже посчитан).
+  void _noteMaxSpeedFromCloud(String teamId, int memberIndex, double? kmh) {
+    if (kmh == null || !kmh.isFinite || kmh <= 0) return;
+    if (kmh > AppConfig.maxPlausibleSpeedKmh) return;
+    _ensureMaxSpeedDay();
+    final perMember = memberMaxSpeedKmh.putIfAbsent(teamId, () => {});
+    if (kmh > (perMember[memberIndex] ?? 0)) perMember[memberIndex] = kmh;
+  }
+
+  Future<void> _persistMaxSpeed() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+        'toke_max_speed_v1',
+        jsonEncode({
+          'day': _maxSpeedDay,
+          'data': memberMaxSpeedKmh.map((team, perMember) => MapEntry(
+              team, perMember.map((k, v) => MapEntry('$k', v)))),
+        }));
   }
 
   String _xmlEscape(String value) => value
@@ -3046,7 +3232,8 @@ class AppState extends ChangeNotifier {
     var offset = 0;
     while (true) {
       final uri = Uri.parse(_eventsUrl).replace(queryParameters: {
-        'select': 'id,team_id,lat,lng,member_index,fix_at,created_at,accuracy_m',
+        'select':
+            'id,team_id,lat,lng,member_index,fix_at,created_at,speed_mps,accuracy_m',
         'team_id': 'eq.${team.id}',
         'kind': 'eq.5',
         'fix_at': 'gte.$start',
@@ -3080,6 +3267,7 @@ class AppState extends ChangeNotifier {
       grouped.removeWhere((member, _) => member != onlyMember);
     }
     final distances = <int, double>{};
+    double dayMaxKmh = 0;
     int compareRows(Map<String, dynamic> a, Map<String, dynamic> b) {
       final at = DateTime.tryParse((a['fix_at'] ?? a['created_at'] ?? '').toString());
       final bt = DateTime.tryParse((b['fix_at'] ?? b['created_at'] ?? '').toString());
@@ -3141,7 +3329,19 @@ class AppState extends ChangeNotifier {
       final memberName =
           member >= 0 && member < names.length ? names[member] : 'Участник ${member + 1}';
       final km = distances[member] ?? 0;
-      out.writeln('<trk><name>${_xmlEscape(memberName)}</name><desc>Фактическое расстояние по GPS-точкам: ${km.toStringAsFixed(3)} км</desc><trkseg>');
+      double memberMaxKmh = 0;
+      for (final row in points) {
+        final s = (row['speed_mps'] as num?)?.toDouble();
+        if (s == null || !s.isFinite || s <= 0) continue;
+        final kmh = s * 3.6;
+        if (kmh <= AppConfig.maxPlausibleSpeedKmh && kmh > memberMaxKmh) {
+          memberMaxKmh = kmh;
+        }
+      }
+      if (memberMaxKmh > dayMaxKmh) dayMaxKmh = memberMaxKmh;
+      out.writeln('<trk><name>${_xmlEscape(memberName)}</name>'
+          '<desc>Фактическое расстояние по GPS-точкам: ${km.toStringAsFixed(3)} км; '
+          'максимальная скорость: ${memberMaxKmh.toStringAsFixed(1)} км/ч</desc><trkseg>');
       for (final row in points) {
         final lat = (row['lat'] as num).toDouble();
         final lng = (row['lng'] as num).toDouble();
@@ -3149,6 +3349,10 @@ class AppState extends ChangeNotifier {
         final time = DateTime.tryParse(rawTime)?.toUtc().toIso8601String();
         out.write('<trkpt lat="${lat.toStringAsFixed(7)}" lon="${lng.toStringAsFixed(7)}">');
         if (time != null) out.write('<time>$time</time>');
+        final spd = (row['speed_mps'] as num?)?.toDouble();
+        if (spd != null && spd.isFinite && spd >= 0 && spd * 3.6 <= AppConfig.maxPlausibleSpeedKmh) {
+          out.write('<speed>${spd.toStringAsFixed(2)}</speed>');
+        }
         out.writeln('</trkpt>');
       }
       out.writeln('</trkseg></trk>');
@@ -3159,6 +3363,7 @@ class AppState extends ChangeNotifier {
       kilometers: totalKm,
       pointCount: pointCount,
       memberKilometers: distances,
+      maxSpeedKmh: dayMaxKmh,
     );
   }
 
@@ -3228,7 +3433,8 @@ class AppState extends ChangeNotifier {
       // 1) GPS-треки — ТОЛЬКО новые точки (id больше курсора).
       //    Иначе каждые 15 секунд качались бы все 2000 точек заново (~150 КБ).
       final resTracks = await _get('$_eventsUrl'
-          '?select=id,team_id,lat,lng,member_index,fix_at,created_at,accuracy_m&kind=eq.5'
+          '?select=id,team_id,lat,lng,member_index,fix_at,created_at,'
+          'accuracy_m,speed_mps,max_speed_kmh&kind=eq.5'
           '&id=gt.$_tracksCursor&order=id.asc&limit=500');
       if (resTracks != null &&
           resTracks.statusCode >= 200 &&
@@ -3241,9 +3447,9 @@ class AppState extends ChangeNotifier {
           final lng = (row['lng'] as num?)?.toDouble();
           final member = (row['member_index'] as num?)?.toInt() ?? 0;
           if (id > _tracksCursor) _tracksCursor = id;
+          // время GPS-фикса — по нему считаем «свежесть» метки и отсечку
+          final at = DateTime.tryParse((row['fix_at'] ?? row['created_at'] ?? '').toString());
           if (tid != null) {
-            // время прихода точки — по нему считаем «свежесть» метки
-            final at = DateTime.tryParse((row['fix_at'] ?? row['created_at'] ?? '').toString());
             if (at != null) {
               final known = lastFixAt[tid];
               if (known == null || at.isAfter(known)) lastFixAt[tid] = at;
@@ -3252,9 +3458,14 @@ class AppState extends ChangeNotifier {
           }
           if (tid != null && lat != null && lng != null) {
             // Кривую точку (точность хуже порога) на карту штаба не рисуем.
+            _noteMaxSpeedFromCloud(
+                tid, member, (row['max_speed_kmh'] as num?)?.toDouble());
             final acc = (row['accuracy_m'] as num?)?.toDouble();
             if (acc != null && acc > kGpsFilter.maxAccuracyM) continue;
-            clearedTrackDisplay.remove(tid);
+            // Точки до начала трека (кнопка «Новый трек» или новые сутки)
+            // не рисуем и не подгружаем — иначе старые «звёзды» возвращались
+            // после каждого перезапуска приложения.
+            if (!isTrackPointVisible(tid, at)) continue;
             final list = liveTracks.putIfAbsent(tid, () => []);
             if (list.length > 3000) list.removeRange(0, list.length - 3000);
             // не дублируем одну и ту же точку
@@ -3998,13 +4209,17 @@ class AppState extends ChangeNotifier {
         .listen((pos) async {
       final now = DateTime.now();
       final speedMps = pos.speed.isFinite && pos.speed > 0 ? pos.speed : 0.0;
+      // Чем выше скорость, тем чаще запись: 60 → 30 → 15 → 8 секунд.
       final minIntervalSeconds = preciseTracking
           ? AppConfig.precisePointSeconds
-          : speedMps >= AppConfig.riderFastSpeedMps
-              ? AppConfig.riderFastIntervalSeconds
-              : speedMps >= AppConfig.riderMediumSpeedMps
-                  ? AppConfig.riderMediumIntervalSeconds
-                  : AppConfig.riderIntervalSeconds;
+          : speedMps < AppConfig.riderStopSpeedMps
+              ? AppConfig.riderStopIntervalSeconds
+              : speedMps < AppConfig.riderSlowSpeedMps
+                  ? AppConfig.riderSlowIntervalSeconds
+                  : speedMps < AppConfig.riderTierFastSpeedMps
+                      ? AppConfig.riderMediumIntervalSeconds
+                      : AppConfig.riderFastIntervalSeconds;
+      riderSpeedKmh = speedMps * 3.6;
       if (_lastPointAt != null &&
           now.difference(_lastPointAt!).inSeconds < minIntervalSeconds - 2) {
         return; // на скорости точки чаще, на малой скорости бережём батарею

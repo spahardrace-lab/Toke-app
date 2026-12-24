@@ -36,15 +36,30 @@ class AppConfig {
   /// Сколько точек отправлять одной пачкой. Один запрос вместо десяти —
   /// это главное, что экономит батарею: радиомодуль просыпается реже.
   static const int uploadBatchPoints = 20;
-  /// Предел опроса GPS на Android; запись в Supabase всё равно зависит от скорости.
-  static const int riderFastIntervalSeconds = 20;
-  static const int riderMediumIntervalSeconds = 25;
+  /// Запись тем чаще, чем выше скорость: стоим — 60 с, медленно — 30 с,
+  /// средне — 15 с, быстро — 8 с. На малой скорости экономим батарею,
+  /// на скорости трек не «срезает» повороты и не теряет рывки.
+  static const int riderStopIntervalSeconds = 60;
+  static const int riderSlowIntervalSeconds = 30;
+  static const int riderMediumIntervalSeconds = 15;
+  static const int riderFastIntervalSeconds = 8;
+  static const double riderStopSpeedMps = 0.6;   // ≈2 км/ч
+  static const double riderSlowSpeedMps = 2.8;   // ≈10 км/ч
+  /// Порог «быстро» для темпа записи (≈25 км/ч) — отдельно от legacy
+  /// riderMediumSpeedMps, который остался для pointIntervalSeconds.
+  static const double riderTierFastSpeedMps = 6.9;
+
+  /// Legacy-пороги режима экономии (используются в pointIntervalSeconds).
   static const double riderMediumSpeedMps = 3.0;
   static const double riderFastSpeedMps = 6.0;
 
+  /// Правдоподобный предел скорости, км/ч. Всё выше — ошибка GPS,
+  /// в «максимальную скорость» такие значения не пишем.
+  static const double maxPlausibleSpeedKmh = 120;
+
   /// Версия сборки — показывается в шапке приложения.
   /// Меняйте вместе с version в pubspec.yaml!
-  static const String appVersion = '1.10.9+94';
+  static const String appVersion = '1.10.9+95';
 
   /// Отпечаток сборки: меняется вместе с main.dart.
   /// Если в шапке «роли» нет — значит установлен старый main.dart.

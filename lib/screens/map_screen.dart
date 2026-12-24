@@ -267,6 +267,54 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   /// Удаляет из вида только локальные линии; облачная GPS-история остаётся.
+  /// «Новый трек»: линия начинается с этого момента, старые (в том числе
+  /// кривые, до фильтра +94) точки скрываются НАВСЕГДА — отсечка живёт в prefs
+  /// и переживает перезапуск. Данные в Supabase не удаляются: их можно
+  /// выгрузить кнопкой «Экспорт GPX за день».
+  Future<void> _clearVisibleTracks(BuildContext context) async {
+    final teams = _visibleTeams(state)
+        .where((t) =>
+            state.selectedTeamIds.isEmpty || state.selectedTeamIds.contains(t.id))
+        .toList();
+    if (teams.isEmpty) return;
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Трек: начать заново?'),
+        content: Text(
+          'Линии ${teams.length == 1 ? 'команды' : 'видимых команд'} начнутся с этого '
+          'момента: старые точки больше не будут рисоваться даже после '
+          'перезапуска приложения.\n\n'
+          'В Supabase данные остаются — их можно выгрузить через «Экспорт GPX».',
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, 'cancel'),
+              child: const Text('Отмена')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, 'all'),
+              child: const Text('Показать всю историю')),
+          ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, 'new'),
+              child: const Text('Новый трек')),
+        ],
+      ),
+    );
+    if (choice == 'new') {
+      await state.newTrack(teamIds: teams.map((t) => t.id));
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('Трек начат заново. Старые точки скрыты.')));
+      }
+    } else if (choice == 'all') {
+      await state.showFullTrackHistory(teamIds: teams.map((t) => t.id));
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('Показана вся история трека.')));
+      }
+    }
+  }
+
   Future<void> _exportDailyTrack(BuildContext context) async {
     final teams = _visibleTeams(state)
         .where((t) => state.selectedTeamIds.isEmpty || state.selectedTeamIds.contains(t.id))
@@ -320,7 +368,9 @@ class _MapScreenState extends State<MapScreen> {
       );
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text('GPX: ${result.pointCount} точек, ${result.kilometers.toStringAsFixed(2)} км по GPS.'),
+        content: Text('GPX: ${result.pointCount} точек, '
+            '${result.kilometers.toStringAsFixed(2)} км по GPS'
+            '${result.maxSpeedKmh > 0 ? ', макс. ${result.maxSpeedKmh.toStringAsFixed(1)} км/ч' : ''}.'),
         duration: const Duration(seconds: 5),
       ));
     } catch (e) {
@@ -550,7 +600,15 @@ class _MapScreenState extends State<MapScreen> {
                       child: ElevatedButton.icon(
                         onPressed: () => _exportDailyTrack(context),
                         icon: const Icon(Icons.file_download_outlined, size: 18),
-                        label: const Text('Экспорт GPX за день'),
+                        label: const Text('Экспорт GPX'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () => _clearVisibleTracks(context),
+                        icon: const Icon(Icons.restart_alt, size: 18),
+                        label: const Text('Новый трек'),
                       ),
                     ),
                   ]),
@@ -563,6 +621,14 @@ class _MapScreenState extends State<MapScreen> {
                         onPressed: () => _exportDailyTrack(context),
                         icon: const Icon(Icons.file_download_outlined, size: 18),
                         label: const Text('Экспорт GPX за день'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () => _clearVisibleTracks(context),
+                        icon: const Icon(Icons.restart_alt, size: 18),
+                        label: const Text('Новый трек'),
                       ),
                     ),
                   ]),
