@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../config.dart';
 import '../state/app_state.dart';
 import '../models/models.dart';
+import 'team_editor.dart';
 
 class JudgeScreen extends StatefulWidget {
   final AppState state;
@@ -123,9 +124,17 @@ class _JudgeScreenState extends State<JudgeScreen> {
             .toList()
           ..sort((a, b) => a.value.compareTo(b.value));
 
+        final sosTeams =
+            state.teams.where((t) => t.status.contains('SOS')).toList();
         return ListView(
           padding: const EdgeInsets.all(14),
           children: [
+            // Сигнал SOS — первым, во всю ширину: пока он висит, остальное
+            // не должно отвлекать. Тап раскрывает детали и снятие.
+            if (sosTeams.isNotEmpty) ...[
+              _sosBanner(sosTeams),
+              const SizedBox(height: 10),
+            ],
             Row(
               children: [
                 Expanded(
@@ -133,52 +142,69 @@ class _JudgeScreenState extends State<JudgeScreen> {
                         lockedCp != null
                             ? "Судья КП: ${lockedCp.name}"
                             : "Главный судья (все КП)",
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                            fontSize: 18, fontWeight: FontWeight.bold))),
+                            fontSize: 16, fontWeight: FontWeight.bold))),
                 IconButton(
                   tooltip: "Выйти",
                   onPressed: state.lockJudge,
                   icon: const Icon(Icons.logout),
                 ),
-                Chip(
-                  avatar: Icon(
-                    AppConfig.isOnlineEnabled
-                        ? Icons.cloud_done
-                        : Icons.cloud_off,
-                    size: 16,
-                  ),
-                  label: Text(AppConfig.isOnlineEnabled
-                      ? "Онлайн • ${state.pendingQueue.length}"
-                      : "Офлайн • ${state.pendingQueue.length}"),
-                ),
+
               ],
             ),
             Row(children: [
+              Icon(
+                  AppConfig.isOnlineEnabled
+                      ? Icons.cloud_done
+                      : Icons.cloud_off,
+                  size: 13,
+                  color: Colors.black45),
+              const SizedBox(width: 3),
+              Text(
+                  AppConfig.isOnlineEnabled
+                      ? "онлайн ${state.pendingQueue.length}"
+                      : "офлайн ${state.pendingQueue.length}",
+                  style: const TextStyle(fontSize: 10.5, color: Colors.black45)),
+              const SizedBox(width: 8),
               Icon(state.liveMode ? Icons.shield : Icons.science,
-                  size: 16,
+                  size: 13,
                   color: state.liveMode ? Colors.green.shade700 : Colors.orange),
-              const SizedBox(width: 6),
+              const SizedBox(width: 4),
               Expanded(
                 child: Text(
-                  state.liveMode
-                      ? "Боевой режим • МСК ${state.moscowNowFull}"
-                      : "ДЕМО • виртуальное время",
+                  state.liveMode ? "боевой • МСК" : "ДЕМО",
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                      fontSize: 12,
+                      fontSize: 11,
                       fontWeight: FontWeight.bold,
                       color: state.liveMode
                           ? Colors.green.shade700
                           : Colors.orange.shade900),
                 ),
               ),
+              // Компактно: кнопка не должна распирать строку на 360 px.
               TextButton.icon(
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  minimumSize: const Size(0, 28),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  visualDensity: VisualDensity.compact,
+                ),
                 onPressed: () => _editSteward(context, state),
-                icon: const Icon(Icons.badge, size: 16),
-                label: Text(
-                    state.stewardName.trim().isEmpty
-                        ? "Указать судью"
-                        : state.stewardName,
-                    style: const TextStyle(fontSize: 12)),
+                icon: const Icon(Icons.badge, size: 15),
+                label: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 108),
+                  child: Text(
+                      state.stewardName.trim().isEmpty
+                          ? "Указать судью"
+                          : state.stewardName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 11.5)),
+                ),
               ),
               ],
             ),
@@ -205,11 +231,15 @@ class _JudgeScreenState extends State<JudgeScreen> {
                     : Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text('Общий старт гонки',
-                              style: TextStyle(fontWeight: FontWeight.bold)),
-                          const SizedBox(height: 4),
-                          Text('Стартовая точка: ${state.startCheckpoint?.name ?? 'КП1'} • окно выхода — 30 минут.'),
-                          const SizedBox(height: 8),
+                          // Компактно: одна строка + кнопка. Раньше блок
+                          // занимал треть экрана и оттеснял сами отметки.
+                          Text(
+                              'Общий старт гонки • ${state.startCheckpoint?.name ?? 'КП1'} '
+                              '• окно 30 мин',
+                              maxLines: 2,
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.bold, fontSize: 13)),
+                          const SizedBox(height: 6),
                           SizedBox(
                             width: double.infinity,
                             child: ElevatedButton.icon(
@@ -240,36 +270,64 @@ class _JudgeScreenState extends State<JudgeScreen> {
               ),
             ),
             if (state.role == AppRole.staff)
+              // Свёрнуто: раньше блок занимал пол-экрана и оттеснял отметки.
+              // Теперь одна кнопка и история по раскрытию.
               Card(
                 child: Padding(
-                  padding: const EdgeInsets.all(12),
+                  padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      const Text('Системные сообщения гонщикам',
-                          style: TextStyle(fontWeight: FontWeight.bold)),
-                      const SizedBox(height: 6),
-                      const Text('Рассылка всем командам. Срочные сообщения требуют подтверждения «Принял».',
-                          style: TextStyle(fontSize: 12, color: Colors.black54)),
-                      const SizedBox(height: 8),
-                      OutlinedButton.icon(
-                        onPressed: () => _composeStaffNotice(context, state),
-                        icon: const Icon(Icons.campaign),
-                        label: const Text('Новое сообщение всем гонщикам'),
-                      ),
-                      for (final notice in state.staffNoticeHistory.take(3))
-                        ListTile(
+                      Row(children: [
+                        const Icon(Icons.campaign, size: 18),
+                        const SizedBox(width: 8),
+                        const Expanded(
+                            child: Text('Сообщения гонщикам',
+                                style: TextStyle(
+                                    fontSize: 13, fontWeight: FontWeight.bold))),
+                        TextButton.icon(
+                          key: const Key('judge-compose-notice'),
+                          onPressed: () => _composeStaffNotice(context, state),
+                          icon: const Icon(Icons.add, size: 16),
+                          label: const Text('Написать',
+                              style: TextStyle(fontSize: 12)),
+                        ),
+                      ]),
+                      if (state.staffNoticeHistory.isNotEmpty)
+                        ExpansionTile(
+                          tilePadding: EdgeInsets.zero,
                           dense: true,
-                          contentPadding: EdgeInsets.zero,
-                          leading: Icon(notice.urgent ? Icons.priority_high : Icons.info_outline,
-                              color: notice.urgent ? Colors.deepOrange : Colors.blueGrey),
-                          title: Text('${notice.urgent ? 'СРОЧНО • ' : ''}${notice.timeLabel}',
-                              maxLines: 1, overflow: TextOverflow.ellipsis),
-                          subtitle: Text(notice.text, maxLines: 2, overflow: TextOverflow.ellipsis),
-                          trailing: notice.urgent
-                              ? Text('${state.noticeAckCount(notice.id)}/${state.noticeTargetCount(notice.id)}',
-                                  style: const TextStyle(fontWeight: FontWeight.bold))
-                              : null,
+                          title: Text(
+                              'История (${state.staffNoticeHistory.length})',
+                              style: const TextStyle(fontSize: 12)),
+                          children: [
+                            for (final notice
+                                in state.staffNoticeHistory.take(10))
+                              ListTile(
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                                leading: Icon(
+                                    notice.urgent
+                                        ? Icons.priority_high
+                                        : Icons.info_outline,
+                                    color: notice.urgent
+                                        ? Colors.deepOrange
+                                        : Colors.blueGrey),
+                                title: Text(
+                                    '${notice.urgent ? 'СРОЧНО • ' : ''}${notice.timeLabel}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis),
+                                subtitle: Text(notice.text,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis),
+                                trailing: notice.urgent
+                                    ? Text(
+                                        '${state.noticeAckCount(notice.id)}/${state.noticeTargetCount(notice.id)}',
+                                        style: const TextStyle(
+                                            fontWeight: FontWeight.bold))
+                                    : null,
+                              ),
+                          ],
                         ),
                     ],
                   ),
@@ -659,54 +717,16 @@ class _JudgeScreenState extends State<JudgeScreen> {
   }
 
   Future<void> _composeStaffNotice(BuildContext context, AppState state) async {
-    final controller = TextEditingController();
-    var urgent = false;
-    final send = await showDialog<bool>(
+    // Диалог сам владеет полем ввода: контроллер, освобождённый сразу после
+    // showDialog, падал на анимации закрытия («used after dispose»).
+    final result = await showDialog<(String, bool)>(
       context: context,
       barrierDismissible: false,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (dialogContext, setDialogState) => AlertDialog(
-          title: const Text('Сообщение всем командам'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: controller,
-                autofocus: true,
-                minLines: 2,
-                maxLines: 5,
-                maxLength: 500,
-                onChanged: (_) => setDialogState(() {}),
-                decoration: const InputDecoration(
-                    labelText: 'Текст сообщения', border: OutlineInputBorder()),
-              ),
-              CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                value: urgent,
-                onChanged: (value) => setDialogState(() => urgent = value ?? false),
-                title: const Text('Срочно • потребовать подтверждение'),
-                subtitle: const Text('У гонщиков появится заметная плашка и звуковой сигнал.'),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(dialogContext, false),
-                child: const Text('Отмена')),
-            ElevatedButton.icon(
-              onPressed: controller.text.trim().isEmpty
-                  ? null
-                  : () => Navigator.pop(dialogContext, true),
-              icon: const Icon(Icons.send),
-              label: const Text('Разослать'),
-            ),
-          ],
-        ),
-      ),
+      builder: (dialogContext) => const _NoticeDialog(),
     );
-    final text = controller.text;
-    controller.dispose();
-    if (send != true || text.trim().isEmpty || !context.mounted) return;
+    if (result == null || !context.mounted) return;
+    final (text, urgent) = result;
+    if (text.trim().isEmpty) return;
     final id = await state.sendStaffNotice(text, urgent: urgent);
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -780,6 +800,9 @@ class _JudgeScreenState extends State<JudgeScreen> {
       context: context,
       barrierDismissible: false,
       builder: (ctx) => AlertDialog(
+        // Прокрутка: на 360×740 крупные строки подтверждения не влезали
+        // целиком (RenderFlex overflowed by 128 px).
+        scrollable: true,
         title: Text(title,
             style: const TextStyle(
                 fontWeight: FontWeight.bold, color: Color(0xFF0E4A7A))),
@@ -871,6 +894,125 @@ class _JudgeScreenState extends State<JudgeScreen> {
     );
   }
 
+  /// SOS во всю ширину: команда, время, координаты. Один тап — детали
+  /// и снятие сигнала.
+  Widget _sosBanner(List<Team> teams) {
+    final state = widget.state;
+    final first = teams.first;
+    final time = state.sosTimeFor(first.id);
+    return Material(
+      color: const Color(0xFFB3261E),
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        key: const Key("judge-sos-banner"),
+        borderRadius: BorderRadius.circular(10),
+        onTap: () => _sosDetails(teams),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+          child: Row(children: [
+            const Icon(Icons.sos, color: Colors.white, size: 32),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                        teams.length == 1
+                            ? "СОС • ${first.title}"
+                            : "СОС • ${teams.length} команды",
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 15)),
+                    Text(
+                        time != null ? "$time • детали ›" : "детали и снятие ›",
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            color: Colors.white70, fontSize: 11.5)),
+                  ]),
+            ),
+            const Icon(Icons.chevron_right, color: Colors.white),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  void _sosDetails(List<Team> teams) {
+    final state = widget.state;
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text("Сигнал SOS",
+                  style:
+                      TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 8),
+              for (final team in teams) ...[
+                Row(children: [
+                  const Icon(Icons.sos, color: Color(0xFFB3261E), size: 20),
+                  const SizedBox(width: 6),
+                  Expanded(
+                      child: Text(team.title,
+                          style:
+                              const TextStyle(fontWeight: FontWeight.bold))),
+                  Text(state.sosTimeFor(team.id) ?? "—",
+                      style: const TextStyle(fontSize: 12)),
+                ]),
+                Padding(
+                  padding: const EdgeInsets.only(left: 26, bottom: 6),
+                  child: Text(
+                    [
+                      state.sosPositionFor(team.id) == null
+                          ? "координаты не переданы"
+                          : "${state.sosPositionFor(team.id)![0].toStringAsFixed(5)}, "
+                              "${state.sosPositionFor(team.id)![1].toStringAsFixed(5)}",
+                      "${state.kmFor(team).toStringAsFixed(0)} км",
+                      state.statusLabel(team),
+                    ].join(" • "),
+                    style: const TextStyle(fontSize: 12, color: Colors.black54),
+                  ),
+                ),
+                Row(children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () {
+                        Navigator.pop(sheetContext);
+                        showTeamSheet(context, state, team.id);
+                      },
+                      child: const Text("Вся инфа"),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: FilledButton(
+                      style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFFB3261E)),
+                      onPressed: () async {
+                        await state.clearSos(team.id);
+                        if (sheetContext.mounted) Navigator.pop(sheetContext);
+                      },
+                      child: const Text("Снять SOS"),
+                    ),
+                  ),
+                ]),
+                const Divider(),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _editSteward(BuildContext context, AppState state) async {
     final ctrl = TextEditingController(text: state.stewardName);
     final res = await showDialog<String>(
@@ -893,5 +1035,67 @@ class _JudgeScreenState extends State<JudgeScreen> {
       ),
     );
     if (res != null) await state.setSteward(res);
+  }
+}
+
+/// Диалог рассылки гонщикам. Отдельный виджет — чтобы поле ввода жило
+/// ровно столько же, сколько сам диалог.
+class _NoticeDialog extends StatefulWidget {
+  const _NoticeDialog();
+
+  @override
+  State<_NoticeDialog> createState() => _NoticeDialogState();
+}
+
+class _NoticeDialogState extends State<_NoticeDialog> {
+  final _controller = TextEditingController();
+  bool _urgent = false;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Сообщение всем командам'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _controller,
+            autofocus: true,
+            minLines: 2,
+            maxLines: 5,
+            maxLength: 500,
+            onChanged: (_) => setState(() {}),
+            decoration: const InputDecoration(
+                labelText: 'Текст сообщения', border: OutlineInputBorder()),
+          ),
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            value: _urgent,
+            onChanged: (value) => setState(() => _urgent = value ?? false),
+            title: const Text('Срочно • потребовать подтверждение'),
+            subtitle: const Text(
+                'У гонщиков появится заметная плашка и звуковой сигнал.'),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Отмена')),
+        ElevatedButton.icon(
+          onPressed: _controller.text.trim().isEmpty
+              ? null
+              : () => Navigator.pop(context, (_controller.text, _urgent)),
+          icon: const Icon(Icons.send),
+          label: const Text('Разослать'),
+        ),
+      ],
+    );
   }
 }

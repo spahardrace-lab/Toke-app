@@ -84,35 +84,36 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                         " из ${stats.length}",
                         style: const TextStyle(color: Colors.white70, fontSize: 12.5)),
                     if (alerts.isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      Text("⚠ проверьте: ${alerts.length}",
-                          style: TextStyle(
-                              color: Colors.orange.shade300,
-                              fontWeight: FontWeight.bold)),
+                      const SizedBox(height: 6),
+                      // Не просто надпись: тап открывает список тревог.
+                      InkWell(
+                        key: const Key('alerts-shortcut'),
+                        onTap: () => setState(() => view = 3),
+                        borderRadius: BorderRadius.circular(8),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 4),
+                          child: Row(mainAxisSize: MainAxisSize.min, children: [
+                            Icon(Icons.warning_amber_rounded,
+                                size: 16, color: Colors.orange.shade300),
+                            const SizedBox(width: 4),
+                            Text("проверьте: ${alerts.length} →",
+                                style: TextStyle(
+                                    color: Colors.orange.shade300,
+                                    fontWeight: FontWeight.bold)),
+                          ]),
+                        ),
+                      ),
                     ],
                   ],
                 ),
               ),
             ),
             const SizedBox(height: 10),
-            SegmentedButton<int>(
-              segments: widget.recordsOnly
-                  ? const [
-                      ButtonSegment(value: 4, label: Text("Итоги")),
-                      ButtonSegment(value: 2, label: Text("Рекорды")),
-                      ButtonSegment(value: 1, label: Text("Переходы")),
-                      ButtonSegment(value: 0, label: Text("Кто где")),
-                    ]
-                  : const [
-                      ButtonSegment(value: 4, label: Text("Итоги")),
-                      ButtonSegment(value: 0, label: Text("Сводка")),
-                      ButtonSegment(value: 1, label: Text("Переходы")),
-                      ButtonSegment(value: 2, label: Text("Рекорды")),
-                      ButtonSegment(value: 3, label: Text("Тревоги")),
-                    ],
-              selected: {view},
-              onSelectionChanged: (s) => setState(() => view = s.first),
-            ),
+            // Пять подписей на 360 px не влезали в SegmentedButton —
+            // «Сводка» и «Тревоги» резались по буквам. Чипы переносятся
+            // на вторую строку и показывают текст целиком.
+            _viewTabs(alerts.length),
             const SizedBox(height: 12),
             if (view == 4) ..._protocol(state),
             if (view == 0) ..._summary(stats),
@@ -122,6 +123,48 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
           ],
         );
       },
+    );
+  }
+
+  /// Вкладки «Графика» чипами: подписи не обрезаются, перенос — в две строки.
+  Widget _viewTabs(int alertsCount) {
+    final items = widget.recordsOnly
+        ? const [
+            (4, "Итоги"),
+            (2, "Рекорды"),
+            (1, "Переходы"),
+            (0, "Кто где"),
+          ]
+        : [
+            (4, "Итоги"),
+            (0, "Сводка"),
+            (1, "Переходы"),
+            (2, "Рекорды"),
+            (3, alertsCount > 0 ? "Тревоги ($alertsCount)" : "Тревоги"),
+          ];
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      children: [
+        for (final item in items)
+          ChoiceChip(
+            key: Key('view-tab-${item.$1}'),
+            label: Text(item.$2),
+            selected: view == item.$1,
+            showCheckmark: false,
+            labelStyle: TextStyle(
+              fontSize: 12.5,
+              fontWeight: view == item.$1 ? FontWeight.bold : FontWeight.w500,
+              color: item.$1 == 3 && alertsCount > 0
+                  ? const Color(0xFF8A4B00)
+                  : null,
+            ),
+            selectedColor: item.$1 == 3 && alertsCount > 0
+                ? const Color(0xFFFFE0B2)
+                : null,
+            onSelected: (_) => setState(() => view = item.$1),
+          ),
+      ],
     );
   }
 

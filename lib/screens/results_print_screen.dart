@@ -108,8 +108,26 @@ class _ResultsPrintScreenState extends State<ResultsPrintScreen> {
               child: Padding(
                 padding: const EdgeInsets.all(14),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  const Text('Параметры ведомости', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-                  const SizedBox(height: 10),
+                  // Параметры свёрнуты: на телефоне сразу виден рейтинг,
+                  // а не форма настроек. Кому нужно — раскрывает.
+                  Theme(
+                    data: Theme.of(context)
+                        .copyWith(dividerColor: Colors.transparent),
+                    child: ExpansionTile(
+                      key: const Key('sheet-params'),
+                      tilePadding: EdgeInsets.zero,
+                      childrenPadding: const EdgeInsets.only(bottom: 8),
+                      initiallyExpanded: false,
+                      title: const Text('Параметры ведомости',
+                          style: TextStyle(
+                              fontWeight: FontWeight.bold, fontSize: 15)),
+                      subtitle: const Text(
+                          'Зачёт, подробность, промежуточная/итоговая',
+                          style: TextStyle(fontSize: 11.5)),
+                      children: [
+                        Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
                   DropdownButtonFormField<String>(
                     value: _category,
                     decoration: const InputDecoration(labelText: 'Зачёт', border: OutlineInputBorder(), isDense: true),
@@ -158,7 +176,11 @@ class _ResultsPrintScreenState extends State<ResultsPrintScreen> {
                       style: TextStyle(
                           color: Colors.orange.shade900, fontSize: 12),
                     ),
-                  const SizedBox(height: 14),
+                        ]),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
                   Wrap(spacing: 10, runSpacing: 10, children: [
                     FilledButton.icon(
                       onPressed: _busy ||
@@ -204,20 +226,19 @@ class _ResultsPrintScreenState extends State<ResultsPrintScreen> {
                     '${_categories[_category]} • ${teams.length} команд',
                     style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
                   ),
-                  const SizedBox(height: 4),
-                  const Text('Сортировка: пройденные км по убыванию; при равенстве — стартовый номер.',
-                      style: TextStyle(fontSize: 11, color: Colors.black54)),
-                  const Divider(),
+                  const SizedBox(height: 2),
+                  const Text(
+                      'От первой команды и ниже — как в печатной ведомости.',
+                      style: TextStyle(fontSize: 11.5, color: Colors.black54)),
+                  const SizedBox(height: 8),
                   if (teams.isEmpty)
-                    const Text('В выбранном зачёте пока нет команд.'),
-                  for (var i = 0; i < teams.length && i < 12; i++)
-                    _previewRow(state, teams[i], i + 1),
-                  if (teams.length > 12)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: Text('И ещё ${teams.length - 12} команд попадут в файл.',
-                          style: const TextStyle(color: Colors.black54, fontSize: 12)),
-                    ),
+                    const Text('В выбранном зачёте пока нет команд.')
+                  else ...[
+                    _previewHeader(),
+                    for (var i = 0; i < teams.length; i++)
+                      _previewRow(state, teams[i], i + 1,
+                          state.kmFor(teams.first).toDouble()),
+                  ],
                   if (_detailed && checkpoints.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.only(top: 10),
@@ -233,16 +254,109 @@ class _ResultsPrintScreenState extends State<ResultsPrintScreen> {
     );
   }
 
-  Widget _previewRow(AppState state, Team team, int place) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 5),
-        child: Row(children: [
-          SizedBox(width: 34, child: Text('$place.', style: const TextStyle(fontWeight: FontWeight.bold))),
-          Expanded(child: Text(team.title, style: const TextStyle(fontWeight: FontWeight.w600))),
-          Text('${state.kmFor(team).toStringAsFixed(0)} км'),
-          const SizedBox(width: 10),
-          SizedBox(width: 100, child: Text(state.statusLabel(team), textAlign: TextAlign.end, overflow: TextOverflow.ellipsis)),
+  /// Шапка таблицы рейтинга (те же колонки, что и в файле на печать).
+  Widget _previewHeader() => Container(
+        padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 4),
+        decoration: const BoxDecoration(color: Color(0xFF0B2A4A)),
+        child: const Row(children: [
+          SizedBox(
+              width: 26,
+              child: Text('№',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold))),
+          SizedBox(width: 8),
+          Expanded(
+              child: Text('Команда • зачёт • отставание • статус',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 10,
+                      fontWeight: FontWeight.bold))),
+          SizedBox(width: 6),
+          Text('км',
+              style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 11,
+                  fontWeight: FontWeight.bold)),
         ]),
       );
+
+  /// Одна строка рейтинга: место от первого и ниже. Имя команды — во всю
+  /// ширину, цифры второй строкой: на телефоне ничего не обрезается.
+  Widget _previewRow(
+      AppState state, Team team, int place, double leaderKm) {
+    final km = state.kmFor(team).toDouble();
+    final gap = leaderKm - km;
+    final top = place <= 3;
+    final badgeColor = place == 1
+        ? const Color(0xFFD4AF37)
+        : place == 2
+            ? const Color(0xFF9AA9B8)
+            : place == 3
+                ? const Color(0xFFB87333)
+                : const Color(0xFFE8EDF2);
+    final status = state.statusLabel(team);
+    // «На дистанции» — обычное состояние: в строке не показываем,
+    // чтобы не обрезать важное (SOS, сход, финиш).
+    final shortStatus = status.startsWith('На дистанции') ? '' : status.toLowerCase();
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 4),
+      decoration: BoxDecoration(
+        color: top ? const Color(0xFFF1F6FB) : null,
+        border: Border(
+            bottom: BorderSide(color: Colors.grey.shade300, width: 0.6)),
+      ),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Container(
+          width: 26,
+          height: 26,
+          alignment: Alignment.center,
+          decoration:
+              BoxDecoration(color: badgeColor, shape: BoxShape.circle),
+          child: Text('$place',
+              style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                  color: top ? Colors.white : const Color(0xFF0B2A4A))),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(team.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                    fontWeight: FontWeight.w700, fontSize: 13)),
+            const SizedBox(height: 2),
+            Text(
+                '${_categoryName(team)} • ${km.toStringAsFixed(0)} км'
+                '${gap <= 0.05 ? '' : ' • +${gap.toStringAsFixed(0)}'}'
+                '${shortStatus.isEmpty ? '' : ' • $shortStatus'}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                    fontSize: 10.5,
+                    color: gap <= 0.05
+                        ? Colors.black54
+                        : const Color(0xFF8A5A00))),
+          ]),
+        ),
+        const SizedBox(width: 6),
+        Text('${km.toStringAsFixed(0)}',
+            style:
+                const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+      ]),
+    );
+  }
+
+  /// Отставание от лидера: «—» у первой команды, иначе «+N».
+  String _gapLabel(double gap) =>
+      gap <= 0.05 ? '—' : '+${gap.toStringAsFixed(1)}';
 
   Future<void> _run(Future<void> Function() action) async {
     setState(() => _busy = true);
@@ -274,8 +388,10 @@ class _ResultsPrintScreenState extends State<ResultsPrintScreen> {
     final detailed = _detailed;
     final generated = _timestamp(state.moscowNow);
     final headers = detailed
-        ? ['Место', '№', 'Команда', 'Зачёт', 'КП', 'Приход', 'Уход', 'Статус']
-        : ['Место', '№', 'Команда', 'Участники', 'Зачёт', 'км', 'Статус'];
+        ? ['Место', '№', 'Команда', 'Зачёт', 'КП', 'Приход', 'Уход', 'Судья', 'Статус']
+        : ['Место', '№', 'Команда', 'Участники', 'Зачёт', 'км', 'Отст.', 'Статус'];
+    final leaderKm =
+        teams.isEmpty ? 0.0 : state.kmFor(teams.first).toDouble();
     final rows = <List<String>>[];
     for (var i = 0; i < teams.length; i++) {
       final team = teams[i];
@@ -287,43 +403,53 @@ class _ResultsPrintScreenState extends State<ResultsPrintScreen> {
           team.members.isEmpty ? '—' : team.members,
           _categoryName(team),
           state.kmFor(team).toStringAsFixed(1),
+          _gapLabel(leaderKm - state.kmFor(team).toDouble()),
           state.statusLabel(team),
         ]);
       } else {
+        var firstRow = true;
         for (final cp in state.checkpoints) {
           final visit = _visitFor(team, cp.id);
           rows.add([
-            '${i + 1}',
-            team.startNumber > 0 ? '${team.startNumber}' : '—',
-            team.title,
-            _categoryName(team),
+            // Место, номер, команда и зачёт печатаются один раз на блок:
+            // раньше они повторялись в каждой строке КП и забивали лист.
+            firstRow ? '${i + 1}' : '',
+            firstRow ? (team.startNumber > 0 ? '${team.startNumber}' : '—') : '',
+            firstRow ? team.title : '',
+            firstRow ? _categoryName(team) : '',
             cp.shortName.isNotEmpty ? cp.shortName : cp.name,
             visit?.arrival ?? '—',
             visit?.departure ?? '—',
-            state.statusLabel(team),
+            visit == null
+                ? '—'
+                : (visit.departureJudge ?? visit.arrivalJudge ?? '—'),
+            firstRow ? state.statusLabel(team) : '',
           ]);
+          firstRow = false;
         }
       }
     }
     final widths = detailed
         ? <int, pw.TableColumnWidth>{
-            0: const pw.FixedColumnWidth(34),
-            1: const pw.FixedColumnWidth(34),
-            2: const pw.FlexColumnWidth(1.7),
-            3: const pw.FlexColumnWidth(1.0),
-            4: const pw.FlexColumnWidth(1.6),
-            5: const pw.FixedColumnWidth(72),
-            6: const pw.FixedColumnWidth(72),
-            7: const pw.FlexColumnWidth(1.2),
+            0: const pw.FixedColumnWidth(32),
+            1: const pw.FixedColumnWidth(30),
+            2: const pw.FlexColumnWidth(1.6),
+            3: const pw.FlexColumnWidth(0.9),
+            4: const pw.FlexColumnWidth(1.5),
+            5: const pw.FixedColumnWidth(66),
+            6: const pw.FixedColumnWidth(66),
+            7: const pw.FlexColumnWidth(1.1),
+            8: const pw.FlexColumnWidth(1.0),
           }
         : <int, pw.TableColumnWidth>{
             0: const pw.FixedColumnWidth(36),
             1: const pw.FixedColumnWidth(36),
-            2: const pw.FlexColumnWidth(1.3),
-            3: const pw.FlexColumnWidth(1.8),
+            2: const pw.FlexColumnWidth(1.5),
+            3: const pw.FlexColumnWidth(1.7),
             4: const pw.FlexColumnWidth(0.9),
-            5: const pw.FixedColumnWidth(50),
-            6: const pw.FlexColumnWidth(1.0),
+            5: const pw.FixedColumnWidth(48),
+            6: const pw.FixedColumnWidth(44),
+            7: const pw.FlexColumnWidth(1.0),
           };
 
     pdf.addPage(pw.MultiPage(
@@ -367,6 +493,18 @@ class _ResultsPrintScreenState extends State<ResultsPrintScreen> {
             cellAlignment: pw.Alignment.centerLeft,
             headerAlignment: pw.Alignment.centerLeft,
             border: pw.TableBorder.all(color: PdfColors.grey400, width: 0.4),
+            // Первые три места — жирным: на печати сразу видно призёров.
+            textStyleBuilder: (column, value, rowNum) {
+              final place = (rowNum - 1).clamp(0, 999);
+              final top = !detailed && place < 3;
+              return pw.TextStyle(
+                fontSize: detailed ? 7 : 8,
+                font: top ? bold : regular,
+                color: top ? const PdfColor.fromInt(0xFF0B2A4A) : null,
+              );
+            },
+            oddRowDecoration:
+                const pw.BoxDecoration(color: PdfColor.fromInt(0xFFF4F7FA)),
           ),
         if (!detailed) ...[
           pw.SizedBox(height: 18),

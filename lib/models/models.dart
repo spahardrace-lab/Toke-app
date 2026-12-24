@@ -67,6 +67,12 @@ class Visit {
   bool arrivalManual;
   bool departureManual;
 
+  /// Кто поставил отметку: имя судьи из профиля устройства (или КП/роль,
+  /// если имя не задано). Нужно, чтобы штаб видел, чей это приход —
+  /// «другой судья снял отметку» больше не выглядит как своя.
+  String? arrivalJudge;
+  String? departureJudge;
+
   Visit({
     required this.cpId,
     this.arrival,
@@ -74,6 +80,8 @@ class Visit {
     this.comment,
     this.arrivalManual = false,
     this.departureManual = false,
+    this.arrivalJudge,
+    this.departureJudge,
   });
 
   Map<String, dynamic> toJson() => {
@@ -83,6 +91,8 @@ class Visit {
         'comment': comment,
         'arrival_manual': arrivalManual,
         'departure_manual': departureManual,
+        'arrival_judge': arrivalJudge,
+        'departure_judge': departureJudge,
       };
 
   factory Visit.fromJson(Map<String, dynamic> row) => Visit(
@@ -92,6 +102,8 @@ class Visit {
         comment: row['comment']?.toString(),
         arrivalManual: row['arrival_manual'] == true,
         departureManual: row['departure_manual'] == true,
+        arrivalJudge: row['arrival_judge']?.toString(),
+        departureJudge: row['departure_judge']?.toString(),
       );
 }
 

@@ -13,7 +13,6 @@ import 'screens/judge_screen.dart';
 import 'screens/rider_screen.dart';
 import 'screens/settings_screen.dart';
 import 'screens/analytics_screen.dart';
-import 'screens/results_print_screen.dart';
 import 'screens/login_screen.dart';
 import 'screens/race_screen.dart';
 import 'screens/people_screen.dart';
@@ -83,7 +82,6 @@ class _TokeAppState extends State<TokeApp> {
             RaceScreen(state: state),
             RaceTableScreen(state: state),
             AnalyticsScreen(state: state),
-            ResultsPrintScreen(state: state),
             JudgeScreen(state: state),
             SettingsScreen(state: state, updates: updates),
           ],
@@ -112,7 +110,6 @@ class _TokeAppState extends State<TokeApp> {
             NavigationDestination(icon: Icon(Icons.map_outlined), label: "Гонка"),
             NavigationDestination(icon: Icon(Icons.table_chart_outlined), label: "Отметки"),
             NavigationDestination(icon: Icon(Icons.bar_chart), label: "График"),
-            NavigationDestination(icon: Icon(Icons.print_outlined), label: "Печать"),
             NavigationDestination(icon: Icon(Icons.gavel), label: "Судья"),
             NavigationDestination(icon: Icon(Icons.settings_outlined), label: "Настройки"),
           ],
@@ -375,16 +372,33 @@ class _TokeAppState extends State<TokeApp> {
             ]),
             bottomNavigationBar: wideLayout
                 ? null
-                : NavigationBar(
+                : NavigationBarTheme(
+                    data: NavigationBarThemeData(
+                      // 5 подписей на 360 px: 10 px хватает, чтобы
+                      // «Настройки» не ломались на две строки.
+                      labelTextStyle: WidgetStateProperty.resolveWith((states) =>
+                          TextStyle(
+                            fontSize: 10,
+                            fontWeight: states.contains(WidgetState.selected)
+                                ? FontWeight.bold
+                                : FontWeight.w500,
+                            color: states.contains(WidgetState.selected)
+                                ? const Color(0xFF0B2A4A)
+                                : Colors.black54,
+                          )),
+                    ),
+                    child: NavigationBar(
+                    // Подписи у всех вкладок: раньше название видел только
+                    // выбранный пункт, и штаб «терялся», куда нажимать.
                     height: 68,
                     selectedIndex: idx,
                     onDestinationSelected: (i) => setState(() => tab = i),
                     labelBehavior:
-                        NavigationDestinationLabelBehavior.onlyShowSelected,
+                        NavigationDestinationLabelBehavior.alwaysShow,
                     backgroundColor: Colors.white,
                     indicatorColor: const Color(0xFFDCEAF5),
                     destinations: destinations,
-                  ),
+                  )),
           );
         },
       ),

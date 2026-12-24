@@ -93,6 +93,9 @@ class JudgeEvent {
   final String? imei;
   final String createdAt;
 
+  /// Кто поставил отметку (колонка events.judge_name). Пусто у старых записей.
+  final String judgeName;
+
   JudgeEvent({
     this.id,
     required this.teamId,
@@ -104,6 +107,7 @@ class JudgeEvent {
     this.lng,
     this.imei,
     this.createdAt = '',
+    this.judgeName = '',
   });
 
   factory JudgeEvent.fromRow(Map<String, dynamic> r) => JudgeEvent(
@@ -117,6 +121,7 @@ class JudgeEvent {
         lng: (r['lng'] as num?)?.toDouble(),
         imei: r['imei']?.toString(),
         createdAt: (r['created_at'] ?? '').toString(),
+        judgeName: (r['judge_name'] ?? '').toString(),
       );
 
   /// kind 5 — GPS-точка, kind 6 — комментарий гонщика.
@@ -188,6 +193,34 @@ class AppState extends ChangeNotifier {
   /// Справочники берём из TokeData, но держим «живыми» — их можно править.
   List<Checkpoint> checkpoints = List<Checkpoint>.from(TokeData.checkpoints);
   List<Team> teams = TokeData.seedTeams();
+
+  /// Когда и где прозвучал активный SOS: команда → метка времени и точка.
+  /// Нужно, чтобы баннер «СОС» сразу показывал время и координаты, а не
+  /// заставлял искать их по журналу.
+  final Map<String, String> sosAt = {};
+  final Map<String, List<double>> sosPos = {};
+
+  String? sosTimeFor(String teamId) => sosAt[teamId];
+  List<double>? sosPositionFor(String teamId) => sosPos[teamId];
+
+  /// Подпись того, кто ставит отметку: имя из профиля устройства, иначе
+  /// привязанный КП, иначе роль. Так в ведомости видно, чей это приход.
+  String judgeSignatureForMark() {
+    final name = stewardName.trim();
+    if (name.isNotEmpty) return name;
+    final locked = judgeCpId;
+    if (locked != null) {
+      final cp = checkpoints.where((c) => c.id == locked).toList();
+      if (cp.isNotEmpty) {
+        final label = cp.first.shortName.trim().isNotEmpty
+            ? cp.first.shortName.trim()
+            : cp.first.name;
+        return 'Судья $label';
+      }
+      return 'Судья КП $locked';
+    }
+    return role == AppRole.staff ? 'Штаб' : 'Главный судья';
+  }
 
   /// Журнал: только значимые события (приход/уход/SOS/ночёвка/ошибки).
   List<String> logEntries = [];
@@ -561,6 +594,20 @@ class AppState extends ChangeNotifier {
       }
       masterPromptHandled = prefs.getBool('toke_master_prompt_done') ?? false;
       _preciseTracking = prefs.getBool('toke_precise_tracking') ?? false;
+      try {
+        final rawSosAt = prefs.getString('toke_sos_at');
+        if (rawSosAt != null) {
+          sosAt.addAll(Map<String, String>.from(
+              jsonDecode(rawSosAt).map((k, v) => MapEntry(k.toString(), v.toString()))));
+        }
+        final rawSosPos = prefs.getString('toke_sos_pos');
+        if (rawSosPos != null) {
+          for (final e in (jsonDecode(rawSosPos) as Map).entries) {
+            final list = (e.value as List).map((v) => (v as num).toDouble()).toList();
+            if (list.length >= 2) sosPos[e.key.toString()] = list;
+          }
+        }
+      } catch (_) {}
       final rawSosAlerts = prefs.getString('toke_sounded_sos_keys');
       if (rawSosAlerts != null) {
         _soundedSosKeys.addAll(List<String>.from(jsonDecode(rawSosAlerts)));
@@ -626,6 +673,9 @@ class AppState extends ChangeNotifier {
           jsonEncode(staffNotices.take(500).map((notice) => notice.toJson()).toList()));
       await prefs.setString('toke_notice_acks', jsonEncode(
           noticeAckTeams.map((id, teamIds) => MapEntry(id, teamIds.toList()))));
+      await prefs.setString('toke_sos_at', jsonEncode(sosAt));
+      await prefs.setString(
+          'toke_sos_pos', jsonEncode(sosPos.map((k, v) => MapEntry(k, v))));
       await prefs.setString('toke_sounded_sos_keys',
           jsonEncode(_soundedSosKeys.toList().take(300).toList()));
       await prefs.setInt('toke_events_cursor', _eventsCursor);
@@ -1239,7 +1289,10 @@ class AppState extends ChangeNotifier {
     final t = teams.firstWhere((e) => e.id == teamId);
     final c = checkpoints.firstWhere((e) => e.id == cpId);
     final now = liveClockLabel;
-    final who = stewardName.trim().isEmpty ? '' : ' • ${stewardName.trim()}';
+    // Автор отметки: имя судьи с этого устройства. Пишется и в визит,
+    // и в базу (events.judge_name), чтобы штаб видел, кто снял отметку.
+    final author = judgeSignatureForMark();
+    final who = author.isEmpty ? '' : ' • $author';
     Visit? v;
     for (final x in t.visits) {
       if (x.cpId == cpId) v = x;
@@ -1259,6 +1312,7 @@ class AppState extends ChangeNotifier {
       activeCpTimers['${cpId}_$teamId'] = DateTime.now();
     } else {
       v.departure = now;
+      v.departureJudge = author;
       activeCpTimers.remove('${cpId}_$teamId');
     }
     if (comment != null && comment.isNotEmpty) v.comment = comment;
@@ -1289,6 +1343,7 @@ class AppState extends ChangeNotifier {
       'comment': comment ?? '',
       'lat': c.lat,
       'lng': c.lng,
+      'judge_name': author,
       'created_at': stampIso,
     });
     await _saveLocal();
@@ -2521,6 +2576,8 @@ class AppState extends ChangeNotifier {
         "$liveClockLabel — $msg (${lat.toStringAsFixed(5)}, ${lng.toStringAsFixed(5)})");
     _trimLog();
     t.status = "🆘 SOS!";
+    sosAt[teamId] = liveClockLabel;
+    sosPos[teamId] = [lat, lng];
     pendingQueue.add({
       'team_id': teamId,
       'cp_id': 0,
@@ -2541,6 +2598,8 @@ class AppState extends ChangeNotifier {
     final t = teams.where((e) => e.id == teamId).toList();
     if (t.isEmpty) return;
     t.first.status = t.first.withdrawalCpId == null ? "На дистанции" : "Сход";
+    sosAt.remove(teamId);
+    sosPos.remove(teamId);
     logEntries.insert(0, "$liveClockLabel — ${t.first.title}: SOS СНЯТ");
     _trimLog();
     pendingQueue.add({
@@ -3504,7 +3563,7 @@ class AppState extends ChangeNotifier {
 
       // 2) Отметки судей и SOS
       final resEvents = await _get('$_eventsUrl'
-          '?select=id,team_id,cp_id,kind,time_label,comment,lat,lng,created_at'
+          '?select=id,team_id,cp_id,kind,time_label,comment,lat,lng,judge_name,created_at'
           '&kind=in.(0,1,2,3,4,6,7,8,9,10,11)&id=gt.$_eventsCursor&order=id.asc&limit=100');
       if (resEvents != null &&
           resEvents.statusCode >= 200 &&
@@ -3880,6 +3939,7 @@ class AppState extends ChangeNotifier {
           if (!team.visits.contains(v)) team.visits.add(v);
           if (ev.kind == 0) {
             v.arrival = ev.timeLabel;
+            if (ev.judgeName.isNotEmpty) v.arrivalJudge = ev.judgeName;
             // Приход из базы закрывает прошлый визит: уход, записанный
             // раньше этого прихода, — остаток старого захода на КП.
             final oldDep =
@@ -3890,6 +3950,7 @@ class AppState extends ChangeNotifier {
             }
           } else {
             v.departure = ev.timeLabel;
+            if (ev.judgeName.isNotEmpty) v.departureJudge = ev.judgeName;
           }
           if (idx > team.progress) team.progress = idx.toDouble();
           if (ev.kind == 0 && team.withdrawalCpId != null) {
@@ -3932,6 +3993,10 @@ class AppState extends ChangeNotifier {
             }
           }
           team.status = "🆘 SOS!";
+          sosAt[team.id] = ev.timeLabel;
+          if (ev.lat != null && ev.lng != null) {
+            sosPos[team.id] = [ev.lat!, ev.lng!];
+          }
           logEntries.insert(0,
               "${ev.timeLabel} — 🆘 SOS! ${team.title}${ev.lat != null ? ' (${ev.lat!.toStringAsFixed(4)}, ${ev.lng!.toStringAsFixed(4)})' : ''}");
           _trimLog();
@@ -3940,6 +4005,8 @@ class AppState extends ChangeNotifier {
           }
           break;
         case 4: // SOS СНЯТ
+          sosAt.remove(team.id);
+          sosPos.remove(team.id);
           if (team.status.contains('SOS')) {
             team.status = team.withdrawalCpId == null ? "На дистанции" : "Сход";
             logEntries.insert(0, "${ev.timeLabel} — ${team.title}: SOS СНЯТ (с другого устройства)");

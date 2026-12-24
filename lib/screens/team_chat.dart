@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
+import 'team_editor.dart';
 
 /// «Чат со штабом»: один поток сообщений команды и штаба.
 /// Порядок как в мессенджерах — свежие внизу у поля ввода, старые наверху.
@@ -216,15 +217,232 @@ class _TeamChatScreenState extends State<TeamChatScreen> {
     );
   }
 
+  /// SOS во всю ширину: команда, время, координаты и «снять» — сразу видно.
+  Widget _sosBanner(Team team) {
+    final state = widget.state;
+    final time = state.sosTimeFor(team.id);
+    final pos = state.sosPositionFor(team.id);
+    final canClear = state.role == AppRole.staff || state.role == AppRole.judge;
+    return Material(
+      color: const Color(0xFFB3261E),
+      child: InkWell(
+        key: const Key('chat-sos-banner'),
+        onTap: () => _sosDetails(team),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+          child: Row(children: [
+            const Icon(Icons.sos, color: Colors.white, size: 30),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('СИГНАЛ SOS — помощь команде',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 14)),
+                Text(
+                  [
+                    if (time != null && time.isNotEmpty) time,
+                    if (pos != null)
+                      '${pos[0].toStringAsFixed(4)}, ${pos[1].toStringAsFixed(4)}',
+                    if (time == null && pos == null) 'нажмите — детали сигнала',
+                  ].join(' • '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Colors.white70, fontSize: 11),
+                ),
+              ]),
+            ),
+            if (canClear)
+              TextButton(
+                key: const Key('chat-sos-clear'),
+                style: TextButton.styleFrom(foregroundColor: Colors.white),
+                onPressed: () async {
+                  final ok = await showDialog<bool>(
+                    context: context,
+                    builder: (dialogContext) => AlertDialog(
+                      title: const Text('Снять сигнал SOS?'),
+                      content: Text(
+                          'Команда «${team.title}». Снятие записывается в журнал '
+                          'и уходит в базу — команда увидит, что помощь не нужна.'),
+                      actions: [
+                        TextButton(
+                            onPressed: () => Navigator.pop(dialogContext, false),
+                            child: const Text('Отмена')),
+                        ElevatedButton(
+                            onPressed: () => Navigator.pop(dialogContext, true),
+                            child: const Text('Снять SOS')),
+                      ],
+                    ),
+                  );
+                  if (ok != true) return;
+                  await state.clearSos(team.id);
+                  _snack('Сигнал SOS снят.');
+                },
+                child: const Text('СНЯТЬ'),
+              )
+            else
+              const Icon(Icons.chevron_right, color: Colors.white),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  /// Детали сигнала: команда, время, координаты — и что с этим делать.
+  void _sosDetails(Team team) {
+    final state = widget.state;
+    final time = state.sosTimeFor(team.id);
+    final pos = state.sosPositionFor(team.id);
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(children: [
+                const Icon(Icons.sos, color: Color(0xFFB3261E)),
+                const SizedBox(width: 8),
+                Expanded(
+                    child: Text(team.title,
+                        style: const TextStyle(
+                            fontSize: 17, fontWeight: FontWeight.bold))),
+              ]),
+              const SizedBox(height: 10),
+              _detailRow('Сигнал', time ?? 'время неизвестно'),
+              _detailRow('Координаты',
+                  pos == null
+                      ? 'не переданы (SOS без GPS)'
+                      : '${pos[0].toStringAsFixed(5)}, ${pos[1].toStringAsFixed(5)}'),
+              _detailRow('Километраж',
+                  '${state.kmFor(team).toStringAsFixed(0)} км на маршруте'),
+              _detailRow('Состояние', state.statusLabel(team)),
+              const SizedBox(height: 12),
+              Row(children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () {
+                      Navigator.pop(sheetContext);
+                      showTeamSheet(context, state, team.id);
+                    },
+                    icon: const Icon(Icons.info_outline),
+                    label: const Text('Вся инфа'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFFB3261E)),
+                    onPressed: () async {
+                      Navigator.pop(sheetContext);
+                      await state.clearSos(team.id);
+                      _snack('Сигнал SOS снят.');
+                    },
+                    icon: const Icon(Icons.check),
+                    label: const Text('Снять SOS'),
+                  ),
+                ),
+              ]),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _detailRow(String label, String value) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          SizedBox(
+              width: 96,
+              child: Text(label,
+                  style: const TextStyle(fontSize: 12, color: Colors.black54))),
+          Expanded(
+              child: Text(value,
+                  style: const TextStyle(
+                      fontSize: 13, fontWeight: FontWeight.w600))),
+        ]),
+      );
+
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
       animation: widget.state,
       builder: (_, __) {
         final chat = widget.state.chatForTeam(widget.teamId);
+        final team = widget.state.teams
+            .where((t) => t.id == widget.teamId)
+            .toList();
+        final t = team.isEmpty ? null : team.first;
+        final sos = t?.status.contains('SOS') ?? false;
+        final km = t == null ? 0.0 : widget.state.kmFor(t);
         return Scaffold(
-          appBar: AppBar(title: const Text('Чат со штабом')),
+          appBar: AppBar(
+            backgroundColor:
+                sos ? const Color(0xFFB3261E) : const Color(0xFF0B2A4A),
+            foregroundColor: Colors.white,
+            titleSpacing: 0,
+            // Название команды и её состояние — сразу, без лишних переходов.
+            // Тап по шапке открывает карточку «вся инфа» (участники, отметки,
+            // сход, трек), не выходя из чата.
+            title: InkWell(
+              key: const Key('chat-team-header'),
+              onTap: t == null
+                  ? null
+                  : () => showTeamSheet(context, widget.state, widget.teamId),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(children: [
+                      if (sos) ...[
+                        const Icon(Icons.sos, size: 18, color: Colors.white),
+                        const SizedBox(width: 5),
+                      ],
+                      Expanded(
+                        child: Text(
+                          t == null ? 'Команда' : t.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              fontSize: 16, fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    ]),
+                    Text(
+                      t == null
+                          ? 'Чат со штабом'
+                          : '${sos ? 'СОС активен' : widget.state.statusLabel(t)}'
+                              ' • ${km.toStringAsFixed(0)} км • вся инфа ›',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              if (t != null)
+                IconButton(
+                  key: const Key('chat-team-info'),
+                  tooltip: 'Вся информация о команде',
+                  icon: const Icon(Icons.info_outline),
+                  onPressed: () =>
+                      showTeamSheet(context, widget.state, widget.teamId),
+                ),
+            ],
+          ),
           body: Column(children: [
+            if (sos && t != null) _sosBanner(t),
             Expanded(
               child: chat.isEmpty
                   ? const Center(

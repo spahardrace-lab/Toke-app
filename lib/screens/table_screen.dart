@@ -7,6 +7,7 @@ import '../data/race_sheet.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
 import 'cp_editor.dart';
+import 'results_print_screen.dart';
 import 'team_editor.dart';
 
 class TableScreen extends StatefulWidget {
@@ -64,7 +65,7 @@ class _TableScreenState extends State<TableScreen> {
   Future<void> _exportCsv() async {
     String esc(String s) => '"${s.replaceAll('"', '""')}"';
     final b = StringBuffer('\uFEFF');
-    b.writeln('Команда;№;КП;Приход;Уход;Минуты;Правка;Комментарий;Сход');
+    b.writeln('Команда;№;КП;Приход;Уход;Минуты;Правка;Комментарий;Судья;Сход');
     var rows = 0;
     for (final t in state.teams) {
       final visits = [...t.visits]
@@ -94,6 +95,7 @@ class _TableScreenState extends State<TableScreen> {
           mins,
           (v.arrivalManual || v.departureManual) ? 'ручная' : '',
           esc(v.comment ?? ''),
+          esc(v.arrivalJudge ?? ''),
           (t.withdrawalCpId == v.cpId) ? 'сход' : '',
         ].join(';'));
         rows++;
@@ -148,6 +150,16 @@ class _TableScreenState extends State<TableScreen> {
                               : ""),
                       style: const TextStyle(fontSize: 12.5)),
                 ),
+                if (state.canEdit)
+                  IconButton(
+                    key: const Key('open-print-sheet'),
+                    tooltip: 'Ведомость на печать (PDF/Excel)',
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                          builder: (_) => ResultsPrintScreen(state: state)),
+                    ),
+                    icon: const Icon(Icons.print_outlined, size: 20),
+                  ),
                 if (state.canEdit)
                   IconButton(
                     tooltip: 'Ведомость в файл (CSV)',
@@ -300,6 +312,13 @@ class _TableScreenState extends State<TableScreen> {
                   fontSize: 11,
                   fontWeight: FontWeight.bold,
                   color: done ? Colors.green.shade900 : Colors.orange.shade900)),
+          // Чья это отметка: имя судьи с его устройства. Видно, если время
+          // поставил не ты — «снял другой судья» больше не загадка.
+          if ((v.arrivalJudge ?? '').isNotEmpty)
+            Text(v.arrivalJudge!,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 9, color: Colors.black45)),
         ],
         ),
       ),
