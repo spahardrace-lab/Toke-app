@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import '../config.dart';
 import '../state/app_state.dart';
@@ -15,6 +17,25 @@ class _JudgeScreenState extends State<JudgeScreen> {
   String? teamId;
   final commentCtrl = TextEditingController();
   final pinCtrl = TextEditingController();
+  Timer? _secTick;
+
+  @override
+  void initState() {
+    super.initState();
+    // Секундный тик очереди: «Осталось mm:ss» на карточке «Выпустить»
+    // должно идти само, а не подскакивать раз в 15–60 секунд вместе с
+    // notifyListeners (баг 24.12: «время не обновляется в реале»).
+    _secTick = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted || widget.state.activeCpTimers.isEmpty) return;
+      setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _secTick?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -281,6 +302,7 @@ class _JudgeScreenState extends State<JudgeScreen> {
             else
               DropdownButtonFormField<int>(
                 value: safeCpId,
+                isExpanded: true,
                 decoration: const InputDecoration(
                     labelText: "Контрольный пункт",
                     border: OutlineInputBorder()),

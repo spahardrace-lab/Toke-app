@@ -1106,9 +1106,18 @@ class AppState extends ChangeNotifier {
         return "Команда ${team.title} ещё не отмечена на приход в КП ${c.name}. "
             "Сначала «Приход».";
       }
-      if (v?.departure != null) {
-        return "ПОВТОР: уход команды ${team.title} с КП ${c.name} "
-            "уже записан в ${v!.departure}.";
+      final visit = v;
+      if (visit != null && visit.departure != null) {
+        // Уход, записанный РАНЬШЕ текущего прихода, — остаток прошлого
+        // захода на КП (команда приходит на КП второй раз). Он не должен
+        // блокировать выпуск: блокируем только «свежий» уход.
+        final dep = _parseStamp(visit.departure!);
+        final arr =
+            visit.arrival == null ? null : _parseStamp(visit.arrival!);
+        if (dep == null || arr == null || !dep.isBefore(arr)) {
+          return "ПОВТОР: уход команды ${team.title} с КП ${c.name} "
+              "уже записан в ${visit.departure}.";
+        }
       }
     }
     return null;
@@ -1174,6 +1183,14 @@ class AppState extends ChangeNotifier {
     if (!t.visits.contains(v)) t.visits.add(v);
     if (isArrival) {
       v.arrival = now;
+      // Новый приход открывает свежий визит: уход, записанный раньше
+      // него, — остаток прошлого захода на КП и не должен его пережить
+      // (баг 24.12: «Выпустить» упирался в уход от прошлого визита).
+      final oldDep = v.departure == null ? null : _parseStamp(v.departure!);
+      final newArr = _parseStamp(now);
+      if (oldDep != null && newArr != null && oldDep.isBefore(newArr)) {
+        v.departure = null;
+      }
       activeCpTimers['${cpId}_$teamId'] = DateTime.now();
     } else {
       v.departure = now;
@@ -3608,6 +3625,14 @@ class AppState extends ChangeNotifier {
           if (!team.visits.contains(v)) team.visits.add(v);
           if (ev.kind == 0) {
             v.arrival = ev.timeLabel;
+            // Приход из базы закрывает прошлый визит: уход, записанный
+            // раньше этого прихода, — остаток старого захода на КП.
+            final oldDep =
+                v.departure == null ? null : _parseStamp(v.departure!);
+            final newArr = _parseStamp(ev.timeLabel);
+            if (oldDep != null && newArr != null && oldDep.isBefore(newArr)) {
+              v.departure = null;
+            }
           } else {
             v.departure = ev.timeLabel;
           }
