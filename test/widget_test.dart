@@ -81,6 +81,8 @@ void main() {
     expect(state.riderDistanceKm, 0);
 
     // Две точки примерно в 1 км друг от друга, в пределах 3 минут.
+    // 60 с было бы 360 км/ч — фильтр выбросов (gps_filter) такую точку
+    // отбраковал бы как «звезду»; 120 с = 30 км/ч, правдоподобно.
     final t0 = DateTime.now().toUtc();
     await state.addRiderFixForTest(
         teamId: team.id, memberIndex: 0, lat: 61.7800, lng: 34.3500, at: t0);
@@ -90,7 +92,7 @@ void main() {
         memberIndex: 0,
         lat: 61.7890,
         lng: 34.3500,
-        at: t0.add(const Duration(seconds: 60)));
+        at: t0.add(const Duration(seconds: 120)));
     final km2 = state.riderDistanceKm;
     expect(km2, greaterThan(km1), reason: 'километраж должен расти');
     expect(km2, closeTo(1.0, 0.2));

@@ -13,6 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../config.dart';
 import '../data/toke_data.dart';
 import '../models/models.dart';
+import 'gps_filter.dart';
 
 /// Результат дневной выгрузки GPS-трека.
 class DailyTrackExport {
@@ -270,6 +271,10 @@ class AppState extends ChangeNotifier {
   int receivedCount = 0;
 
   Map<String, List<LatLng>> liveTracks = {};
+
+  /// Фильтр GPS-выбросов («звёзд»): последняя принятая точка
+  /// и счётчик отбраковок по ключу «teamId:memberIndex».
+  final GpsTrackGuard _gpsGuard = GpsTrackGuard();
   /// Раздельные линии обоих участников: ключ команды → номер участника → точки.
   final Map<String, Map<int, List<LatLng>>> liveMemberTracks = {};
   /// Команды, у которых пользователь очистил только нарисованную линию.
@@ -2031,7 +2036,7 @@ class AppState extends ChangeNotifier {
         fixAt: at,
       );
 
-  Future<void> addTrackPoint({
+  Future<bool> addTrackPoint({
     required String teamId,
     required String imei,
     required double lat,
@@ -2044,6 +2049,17 @@ class AppState extends ChangeNotifier {
     double? altitudeM,
   }) async {
     final pointAt = fixAt ?? DateTime.now();
+    // Фильтр выбросов: кривую точку не пишем ни в базу, ни в трек.
+    if (!_gpsGuard.accept('$teamId:$memberIndex',
+        lat: lat, lng: lng, at: pointAt, accuracyM: accuracyM)) {
+      logEntries.insert(
+          0,
+          "$liveClockLabel — GPS: точка отброшена (точность "
+          "${accuracyM?.toStringAsFixed(0) ?? '?'} м или прыжок от последней)");
+      _trimLog();
+      notifyListeners();
+      return false;
+    }
     final prefs = await SharedPreferences.getInstance();
     final odoKmKey = _odometerPref(teamId, memberIndex, 'km');
     final odoLatKey = _odometerPref(teamId, memberIndex, 'lat');
@@ -2102,6 +2118,7 @@ class AppState extends ChangeNotifier {
     await _saveQueue();
     notifyListeners();
     if (AppConfig.isOnlineEnabled) await syncPending();
+    return true;
   }
 
   Future<void> sendRiderComment({
@@ -3029,7 +3046,7 @@ class AppState extends ChangeNotifier {
     var offset = 0;
     while (true) {
       final uri = Uri.parse(_eventsUrl).replace(queryParameters: {
-        'select': 'id,team_id,lat,lng,member_index,fix_at,created_at',
+        'select': 'id,team_id,lat,lng,member_index,fix_at,created_at,accuracy_m',
         'team_id': 'eq.${team.id}',
         'kind': 'eq.5',
         'fix_at': 'gte.$start',
@@ -3074,6 +3091,30 @@ class AppState extends ChangeNotifier {
     }
     for (final entry in grouped.entries) {
       final points = entry.value..sort(compareRows);
+      // Фильтр выбросов («звёзд»): та же логика, что при записи трека, —
+      // без неё в GPX уезжают километровые лучи от кривых фиксов.
+      final guard = GpsTrackGuard();
+      final kept = <Map<String, dynamic>>[];
+      for (final row in points) {
+        final rLat = (row['lat'] as num).toDouble();
+        final rLng = (row['lng'] as num).toDouble();
+        final rAt = DateTime.tryParse(
+            (row['fix_at'] ?? row['created_at'] ?? '').toString());
+        if (rAt == null) {
+          kept.add(row);
+          continue;
+        }
+        if (guard.accept(entry.key.toString(),
+            lat: rLat,
+            lng: rLng,
+            at: rAt,
+            accuracyM: (row['accuracy_m'] as num?)?.toDouble())) {
+          kept.add(row);
+        }
+      }
+      points
+        ..clear()
+        ..addAll(kept);
       double km = 0;
       for (var i = 1; i < points.length; i++) {
         final a = points[i - 1], b = points[i];
@@ -3187,7 +3228,7 @@ class AppState extends ChangeNotifier {
       // 1) GPS-треки — ТОЛЬКО новые точки (id больше курсора).
       //    Иначе каждые 15 секунд качались бы все 2000 точек заново (~150 КБ).
       final resTracks = await _get('$_eventsUrl'
-          '?select=id,team_id,lat,lng,member_index,fix_at,created_at&kind=eq.5'
+          '?select=id,team_id,lat,lng,member_index,fix_at,created_at,accuracy_m&kind=eq.5'
           '&id=gt.$_tracksCursor&order=id.asc&limit=500');
       if (resTracks != null &&
           resTracks.statusCode >= 200 &&
@@ -3210,6 +3251,9 @@ class AppState extends ChangeNotifier {
             }
           }
           if (tid != null && lat != null && lng != null) {
+            // Кривую точку (точность хуже порога) на карту штаба не рисуем.
+            final acc = (row['accuracy_m'] as num?)?.toDouble();
+            if (acc != null && acc > kGpsFilter.maxAccuracyM) continue;
             clearedTrackDisplay.remove(tid);
             final list = liveTracks.putIfAbsent(tid, () => []);
             if (list.length > 3000) list.removeRange(0, list.length - 3000);
@@ -3966,11 +4010,7 @@ class AppState extends ChangeNotifier {
         return; // на скорости точки чаще, на малой скорости бережём батарею
       }
       _lastPointAt = now;
-      riderLastLat = pos.latitude;
-      riderLastLng = pos.longitude;
-      riderPoints++;
-      notifyListeners();
-      await addTrackPoint(
+      final accepted = await addTrackPoint(
         teamId: riderTeamId,
         imei: riderImei,
         lat: pos.latitude,
@@ -3982,6 +4022,11 @@ class AppState extends ChangeNotifier {
         headingDeg: pos.heading,
         altitudeM: pos.altitude,
       );
+      if (!accepted) return; // выброс GPS: метку и счётчик не двигаем
+      riderLastLat = pos.latitude;
+      riderLastLng = pos.longitude;
+      riderPoints++;
+      notifyListeners();
     }, onError: (e) {
       logEntries.insert(0, "$liveClockLabel — GPS: ошибка $e");
       _trimLog();
@@ -4089,11 +4134,7 @@ class AppState extends ChangeNotifier {
           desiredAccuracy: LocationAccuracy.high,
           timeLimit: const Duration(seconds: 25));
       _lastPointAt = DateTime.now();
-      riderLastLat = pos.latitude;
-      riderLastLng = pos.longitude;
-      riderPoints++;
-      notifyListeners();
-      await addTrackPoint(
+      final accepted = await addTrackPoint(
         teamId: riderTeamId,
         imei: riderImei,
         lat: pos.latitude,
@@ -4105,6 +4146,11 @@ class AppState extends ChangeNotifier {
         headingDeg: pos.heading,
         altitudeM: pos.altitude,
       );
+      if (!accepted) return; // выброс GPS
+      riderLastLat = pos.latitude;
+      riderLastLng = pos.longitude;
+      riderPoints++;
+      notifyListeners();
     } catch (e) {
       logEntries.insert(0, "$liveClockLabel — GPS: точка не получена ($e)");
       _trimLog();
