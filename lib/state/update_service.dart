@@ -71,8 +71,6 @@ class UpdateService extends ChangeNotifier {
   Timer? _timer;
   bool _checking = false;
 
-  static const String _prefSkipVersion = 'toke_skip_update_version';
-
   /// Последний удачно прочитанный манифест лежит в файле: если на трассе
   /// пропала сеть, приложение всё равно знает про новую сборку и предложит
   /// её, когда связь вернётся.
@@ -137,14 +135,6 @@ class UpdateService extends ChangeNotifier {
       if (build == null) {
         state = UpdateState.upToDate;
         availableBuild = null;
-        notifyListeners();
-        return false;
-      }
-      // Пользователь мог отложить именно эту версию.
-      final prefs = await SharedPreferences.getInstance();
-      final skipped = prefs.getString(_prefSkipVersion);
-      if (skipped == build['version']) {
-        state = UpdateState.upToDate;
         notifyListeners();
         return false;
       }
@@ -262,16 +252,6 @@ class UpdateService extends ChangeNotifier {
       if (await file.exists()) return await file.readAsString();
     } catch (_) {}
     return null;
-  }
-
-  /// «Позже»: не напоминать про эту версию до следующего выпуска.
-  Future<void> skipThisVersion() async {
-    final build = availableBuild;
-    state = UpdateState.idle;
-    notifyListeners();
-    if (build == null) return;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_prefSkipVersion, build['version'] ?? '');
   }
 
   /// Скачать и проверить новую сборку, затем передать установщику Android.

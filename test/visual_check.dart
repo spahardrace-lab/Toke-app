@@ -17,6 +17,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:toke_app/main.dart';
 import 'package:toke_app/screens/judge_screen.dart';
 import 'package:toke_app/screens/results_print_screen.dart';
+import 'package:toke_app/screens/rider_screen.dart';
 import 'package:toke_app/screens/team_chat.dart';
 import 'package:toke_app/state/app_state.dart';
 
@@ -24,8 +25,10 @@ import 'package:toke_app/state/app_state.dart';
 /// и «обрезано / не обрезано» не проверить.
 Future<void> _loadFonts() async {
   for (final pair in {
-    'Roboto': ['assets/fonts/DejaVuSans.ttf'],
-    'Roboto-Bold': ['assets/fonts/DejaVuSans-Bold.ttf'],
+    'Roboto': ['test/fonts/Roboto-Regular.ttf'],
+    'Roboto-Bold': ['test/fonts/Roboto-Bold.ttf'],
+    // Иконки: без этого шрифта на снимках вместо значков стоят «квадратики».
+    'MaterialIcons': ['test/fonts/MaterialIcons-Regular.otf'],
   }.entries) {
     final loader = FontLoader(pair.key);
     for (final path in pair.value) {
@@ -65,6 +68,13 @@ Future<AppState> _localState(WidgetTester tester) async {
   final state = AppState(onlineOverride: false);
   await tester.pump(const Duration(milliseconds: 80));
   return state;
+}
+
+/// Кадры как на телефоне: анимация набегающей шкалы считается по кадрам.
+Future<void> _frames(WidgetTester tester, int count) async {
+  for (var i = 0; i < count; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
 }
 
 void _phone(WidgetTester tester) {
@@ -182,6 +192,61 @@ void main() {
         reason: 'СОС — первой строкой, во всю ширину');
     expect(tester.takeException(), isNull);
     if (autoUpdateGoldenFiles) await _shot(tester, '06_judge_sos');
+    await _settle(tester);
+    state.dispose();
+  });
+
+  testWidgets('Гонщик: кнопка остановки трекера с удержанием', (tester) async {
+    _phone(tester);
+    SharedPreferences.setMockInitialValues({
+      'toke_rider_on': true,
+      'toke_rider_team': 'severyane',
+      'toke_rider_member': 0,
+    });
+    final state = AppState(onlineOverride: false);
+    state.riderTracking = true;
+    await tester.pumpWidget(MaterialApp(
+      theme: ThemeData(useMaterial3: true),
+      home: Scaffold(body: RiderScreen(state: state)),
+    ));
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(find.byKey(const Key('stop-tracker')), findsOneWidget);
+    // Подпись должна влезать целиком: раньше кнопка делила строку с
+    // названием команды и обрезалась по буквам.
+    expect(find.text('Остановить трекер • удерживать 2 с'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    if (autoUpdateGoldenFiles) await _shot(tester, '07_rider_stop_button');
+
+    await _settle(tester);
+    state.dispose();
+  });
+
+  testWidgets('Гонщик: удержание стопа — шкала набегает', (tester) async {
+    _phone(tester);
+    SharedPreferences.setMockInitialValues({
+      'toke_rider_on': true,
+      'toke_rider_team': 'severyane',
+      'toke_rider_member': 0,
+    });
+    final state = AppState(onlineOverride: false);
+    state.riderTracking = true;
+    await tester.pumpWidget(MaterialApp(
+      theme: ThemeData(useMaterial3: true),
+      home: Scaffold(body: RiderScreen(state: state)),
+    ));
+    await tester.pump(const Duration(milliseconds: 400));
+
+    final stop = find.byKey(const Key('stop-tracker'));
+    final gesture = await tester.startGesture(tester.getCenter(stop));
+    await _frames(tester, 9); // ~0.9 с из 2 с — шкала недобежала
+
+    expect(find.textContaining('ДЕРЖИТЕ'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    if (autoUpdateGoldenFiles) await _shot(tester, '08_rider_stop_holding');
+
+    await gesture.up();
+    await _frames(tester, 2);
     await _settle(tester);
     state.dispose();
   });

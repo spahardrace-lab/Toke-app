@@ -59,11 +59,11 @@ class AppConfig {
 
   /// Версия сборки — показывается в шапке приложения.
   /// Меняйте вместе с version в pubspec.yaml!
-  static const String appVersion = '1.10.9+96';
+  static const String appVersion = '1.10.10+97';
 
   /// Отпечаток сборки: меняется вместе с main.dart.
   /// Если в шапке «роли» нет — значит установлен старый main.dart.
-  static const String buildStamp = 'SOS • AUTO UPDATE';
+  static const String buildStamp = 'УДЕРЖАНИЕ • ФИНИШ БЕЗ УХОДА';
   static const String buildTag = 'Связь • 26 КП • команды из базы';
 
   /// Мастер-PIN главного судьи (доступ ко всем КП)

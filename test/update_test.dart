@@ -9,9 +9,11 @@
 // разбор манифеста и выбор версии, а не содержимое встроенного списка.
 import 'dart:convert';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:toke_app/config.dart';
 import 'package:toke_app/state/update_service.dart';
+import 'package:toke_app/widgets/update_banner.dart';
 
 /// Ровно та запись, что лежит в update_manifest.json для 1.10.8+46.
 Map<String, String> build46() => {
@@ -166,7 +168,38 @@ void main() {
     service.lastError = 'Манифест недоступен: 429';
     expect(service.statusText, contains('Проверить не удалось'));
     expect(service.statusText, isNot(contains('Установлена последняя версия')));
-    expect(service.statusText, contains('1.10.9+${AppConfig.latestKnownCode}'));
+    // Префикс версии не должен быть зашит в тесте: при выпуске меняется
+    // только хвост (+97), и тест обязан пережить смену версии.
+    final prefix = AppConfig.appVersion.split('+').first;
+    expect(service.statusText,
+        contains('$prefix+${AppConfig.latestKnownCode}'));
+    service.dispose();
+  });
+
+  testWidgets('В полосе обновления нет кнопки «Позже»', (tester) async {
+    // Одно нажатие «Позже» раньше глушило напоминание про версию НАВСЕГДА:
+    // телефон оставался на старой сборке и был уверен, что обновлений нет.
+    final service = UpdateService()
+      ..state = UpdateState.available
+      ..availableBuild = {
+        'version': '1.10.10+97',
+        'code': '97',
+        'bytes': '44440204',
+        'sha256': 'a' * 64,
+        'url': 'https://example.org/a.apk',
+      };
+
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: UpdateBanner(updates: service)),
+    ));
+    await tester.pump();
+
+    expect(find.text('Позже'), findsNothing,
+        reason: 'отложить версию навсегда больше нельзя');
+    expect(find.textContaining('Обновить'), findsWidgets,
+        reason: 'предложение обновиться остаётся на виду');
+
+    await tester.pumpWidget(const SizedBox.shrink());
     service.dispose();
   });
 }

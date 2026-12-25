@@ -6,7 +6,10 @@ import '../state/update_service.dart';
 /// Тонкая полоса «Доступно обновление» под шапкой приложения.
 ///
 /// Появляется сама, когда найдена новая сборка, и не мешает работе:
-/// можно нажать «Обновить» или «Позже» (тогда версия не напоминает).
+/// можно нажать «Обновить» сразу или свернуть работу и обновиться позже —
+/// но напоминание больше НЕ отключается навсегда: кнопку «Позже» убрали
+/// (одно нажатие «Позже» раньше глушило версию до следующего выпуска,
+/// и телефон оставался на старой сборке, думая, что обновлений нет).
 class UpdateBanner extends StatelessWidget {
   const UpdateBanner({super.key, required this.updates});
 
@@ -78,14 +81,6 @@ class UpdateBanner extends StatelessWidget {
                     ],
                   ),
                 ),
-                if (!ready && !downloading)
-                  TextButton(
-                    onPressed: () => updates.skipThisVersion(),
-                    style: TextButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        minimumSize: const Size(0, 40)),
-                    child: const Text('Позже', style: TextStyle(fontSize: 12)),
-                  ),
                 if (!downloading)
                   FilledButton(
                     onPressed: () => updates.downloadAndInstall(),

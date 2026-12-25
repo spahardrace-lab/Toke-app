@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config.dart';
 import '../state/app_state.dart';
+import '../widgets/hold_to_confirm.dart';
 import 'team_chat.dart';
 
 class RiderScreen extends StatefulWidget {
@@ -16,8 +17,6 @@ class RiderScreen extends StatefulWidget {
 
 class _RiderScreenState extends State<RiderScreen> {
   /// Удержание кнопки стопа:2 секунды — пауза, раньше — запись продолжается.
-  Timer? _stopHoldTimer;
-  bool _holdingStop = false;
   bool _odometerAsked = false;
   final imeiCtrl = TextEditingController();
   String? teamId;
@@ -67,7 +66,6 @@ class _RiderScreenState extends State<RiderScreen> {
 
   @override
   void dispose() {
-    _stopHoldTimer?.cancel();
     imeiCtrl.dispose();
     super.dispose();
   }
@@ -348,7 +346,7 @@ class _RiderScreenState extends State<RiderScreen> {
               style: TextStyle(fontSize: 12, color: Colors.black54),
             ),
             // Запас над липкой кнопкой старт/стоп, чтобы хвост списка не прятался.
-            const SizedBox(height: 76),
+            const SizedBox(height: 116),
           ],
         ),
             // ── липкая кнопка: не надо листать вверх, чтобы управлять трекером ──
@@ -367,91 +365,80 @@ class _RiderScreenState extends State<RiderScreen> {
                         offset: const Offset(0, -3)),
                   ],
                 ),
-                child: Row(
+                // Кнопка занимает всю ширину отдельной строкой: раньше она
+                // делила место с названием команды, и подпись «Остановить
+                // трекер • удерживать 2 с» обрезалась по буквам.
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     if (team.isNotEmpty) ...[
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(team.first.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 13)),
-                            Text(
-                                "У${memberIndex + 1} • ${state.riderPoints} т. • "
-                                "${state.riderDistanceKm.toStringAsFixed(2)} км"
-                                "${state.riderPaused && !tracking ? " • Запись на паузе" : ""}",
-                                style: const TextStyle(
-                                    fontSize: 11, color: Colors.black54)),
-                          ],
-                        ),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(team.first.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.bold, fontSize: 13)),
+                          Text(
+                              "У${memberIndex + 1} • ${state.riderPoints} т. • "
+                              "${state.riderDistanceKm.toStringAsFixed(2)} км"
+                              "${state.riderPaused && !tracking ? " • Запись на паузе" : ""}",
+                              style: const TextStyle(
+                                  fontSize: 11, color: Colors.black54)),
+                        ],
                       ),
-                      const SizedBox(width: 10),
+                      const SizedBox(height: 8),
                     ],
-                    GestureDetector(
-                      onLongPressStart: tracking
-                          ? (_) {
-                              // Удержание2 секунды = пауза (флаг riderPaused:
-                              // авто-возобновления не будет). Раньше отпустили —
-                              // запись продолжается.
-                              setState(() => _holdingStop = true);
-                              _stopHoldTimer =
-                                  Timer(const Duration(seconds: 2), () {
-                                _stopHoldTimer = null;
-                                state.pauseRiderTracking();
-                                setState(() {
-                                  _holdingStop = false;
-                                  message = "Трекер поставлен на паузу "
-                                      "(точек: ${state.riderPoints})";
-                                });
-                              });
-                            }
-                          : null,
-                      onLongPressEnd: tracking
-                          ? (_) {
-                              if (_stopHoldTimer != null) {
-                                _stopHoldTimer!.cancel();
-                                _stopHoldTimer = null;
-                                setState(() => _holdingStop = false);
-                              }
-                            }
-                          : null,
-                      child: ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor:
-                            tracking ? Colors.red : const Color(0xFF0E4A7A),
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 15),
-                      ),
-                      onPressed: () async {
-                        // Стоп — не здесь: короткое касание ничего не
-                        // делает, запись останавливает только удержание.
-                        if (tracking) return;
-                        if (teamId == null) return;
-                        final err = await state.startRiderTracking(
-                            teamId: teamId!,
-                            imei: imeiCtrl.text.trim(),
-                            memberIndex: memberIndex);
-                        setState(() => message = err);
-                      },
-                      icon: Icon(tracking ? Icons.stop : Icons.play_arrow),
-                      label: Text(
-                          tracking
-                              ? (_holdingStop
-                                  ? "Отпустите, чтобы продолжить запись"
-                                  : "Остановить трекер • удерживать 2 с")
-                              : (state.riderPaused && !tracking)
-                                  ? "Вернуть запись (продолжить)"
-                                  : "Запустить GPS-трекер",
-                          style: const TextStyle(
-                              fontWeight: FontWeight.bold, fontSize: 13)),
-                    ),
-                    ),
+                    tracking
+                        ? HoldToConfirmButton(
+                            key: const Key('stop-tracker'),
+                            // Та же защита, что у SOS: случайное касание
+                            // в перчатке не остановит запись.
+                            icon: Icons.stop,
+                            color: Colors.red.shade800,
+                            label: "Остановить трекер • удерживать 2 с",
+                            holdingLabelBuilder: (left) =>
+                                "ДЕРЖИТЕ… $left с • отпустите — отмена",
+                            onConfirmed: () async {
+                              await state.pauseRiderTracking();
+                              if (!mounted) return;
+                              setState(() => message =
+                                  "Трекер поставлен на паузу "
+                                  "(точек: ${state.riderPoints})");
+                            },
+                          )
+                        : SizedBox(
+                            height: 56,
+                            child: ElevatedButton.icon(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFF0E4A7A),
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 14, vertical: 15),
+                              ),
+                              onPressed: () async {
+                                if (teamId == null) return;
+                                final err = await state.startRiderTracking(
+                                    teamId: teamId!,
+                                    imei: imeiCtrl.text.trim(),
+                                    memberIndex: memberIndex);
+                                setState(() => message = err);
+                              },
+                              icon: const Icon(Icons.play_arrow),
+                              label: Text(
+                                  (state.riderPaused && !tracking)
+                                      ? "Вернуть запись (продолжить)"
+                                      : "Запустить GPS-трекер",
+                                  maxLines: 2,
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 13)),
+                            ),
+                          ),
                   ],
                 ),
               ),
@@ -506,10 +493,16 @@ class _RiderScreenState extends State<RiderScreen> {
     }
     return SizedBox(
       width: double.infinity,
-      child: _HoldToSosButton(
+      child: HoldToConfirmButton(
+        key: const Key('sos-hold'),
         compact: false,
+        icon: Icons.sos,
+        color: Colors.red.shade800,
+        label: "SOS • удерживать 2 с",
+        holdingLabelBuilder: (left) =>
+            left == '0.0' ? "ПОСЫЛАЮ SOS…" : "ДЕРЖИТЕ… $left с • отпустите — отмена",
         enabled: teamId != null,
-        onHeld: () async {
+        onConfirmed: () async {
           if (teamId == null || selectedTeam.isEmpty) return;
           double lat = state.riderLastLat ?? state.teamPosition(selectedTeam.first).latitude;
           double lng = state.riderLastLng ?? state.teamPosition(selectedTeam.first).longitude;
@@ -623,114 +616,5 @@ class _RiderScreenState extends State<RiderScreen> {
     final s = widget.state;
     final p = s.teamPosition(s.teams.firstWhere((t) => t.id == teamId));
     return (p.latitude, p.longitude);
-  }
-}
-
-
-/// Кнопка SOS, которую нужно УДЕРЖИВАТЬ 2 секунды.
-/// Случайное касание в перчатке не отправит ложный сигнал.
-class _HoldToSosButton extends StatefulWidget {
-  final bool enabled;
-  final bool compact;
-  final Future<void> Function() onHeld;
-  const _HoldToSosButton({required this.enabled, required this.onHeld, this.compact = false});
-
-  @override
-  State<_HoldToSosButton> createState() => _HoldToSosButtonState();
-}
-
-class _HoldToSosButtonState extends State<_HoldToSosButton>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(
-      vsync: this, duration: const Duration(milliseconds: 2000));
-  bool _done = false;
-
-  @override
-  void initState() {
-    super.initState();
-    // слушатель ставим один раз: иначе каждая попытка добавляла новый
-    _c.addStatusListener(_onStatus);
-  }
-
-  Future<void> _onStatus(AnimationStatus st) async {
-    if (st != AnimationStatus.completed || _done) return;
-    _done = true;
-    await widget.onHeld();
-    if (mounted) {
-      _done = false;
-      _c.reset();
-    }
-  }
-
-  @override
-  void dispose() {
-    _c.removeStatusListener(_onStatus);
-    _c.dispose();
-    super.dispose();
-  }
-
-  void _start() {
-    if (!widget.enabled || _done) return;
-    _c.forward(from: 0);
-  }
-
-  void _cancel() {
-    if (_done) return;
-    _c.reset();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTapDown: (_) => _start(),
-      onTapUp: (_) => _cancel(),
-      onTapCancel: _cancel,
-      child: AnimatedBuilder(
-        animation: _c,
-        builder: (_, __) {
-          final p = _c.value;
-          return Container(
-            height: widget.compact ? 38 : 56,
-            decoration: BoxDecoration(
-              color: Color.lerp(
-                  Colors.red.shade300, Colors.red.shade900, p),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Stack(
-              children: [
-                // заполнение по мере удержания
-                FractionallySizedBox(
-                  widthFactor: p,
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.22),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
-                ),
-                Center(
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(Icons.sos, color: Colors.white, size: widget.compact ? 16 : 20),
-                      SizedBox(width: widget.compact ? 4 : 8),
-                      Text(
-                        p > 0
-                            ? "ДЕРЖИТЕ… ${(2 - 2 * p).toStringAsFixed(1)} с"
-                            : "SOS • удерживать 2 с",
-                        style: TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.bold,
-                            fontSize: widget.compact ? 11 : 14),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          );
-        },
-      ),
-    );
   }
 }

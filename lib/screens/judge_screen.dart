@@ -119,6 +119,11 @@ class _JudgeScreenState extends State<JudgeScreen> {
         final lockedCp =
             state.judgeCpId != null ? serviced.firstWhere((c) => c.id == safeCpId) : null;
 
+        // Финишный КП — последний в списке трассы. На нём ставится только
+        // приход: уход на финише не имеет смысла и портил ведомость.
+        final isFinishCp = state.checkpoints.isNotEmpty &&
+            safeCpId == state.checkpoints.last.id;
+
         final queue = state.activeCpTimers.entries
             .where((e) => e.key.startsWith('${safeCpId}_'))
             .toList()
@@ -408,25 +413,43 @@ class _JudgeScreenState extends State<JudgeScreen> {
                       child: ElevatedButton.icon(
                           onPressed: () => _act(true),
                           icon: const Icon(Icons.check),
-                          label: const Text("Приход",
-                              style: TextStyle(fontSize: 18))))),
-              const SizedBox(width: 10),
-              Expanded(
-                  child: SizedBox(
-                      height: 56,
-                      child: ElevatedButton.icon(
-                          style: ElevatedButton.styleFrom(
-                              backgroundColor: Colors.blueGrey),
-                          onPressed: () => _act(false),
-                          icon: const Icon(Icons.flag),
-                          label: const Text("Уход",
-                              style: TextStyle(fontSize: 18))))),
+                          label: Text(isFinishCp ? "Финиш команды" : "Приход",
+                              style: const TextStyle(fontSize: 18))))),
+              // На финишном КП ухода нет: команда финишировала, и дальше
+              // её путь не измеряется. Кнопка «Уход» там только путала.
+              if (!isFinishCp) ...[
+                const SizedBox(width: 10),
+                Expanded(
+                    child: SizedBox(
+                        height: 56,
+                        child: ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                                backgroundColor: Colors.blueGrey),
+                            onPressed: () => _act(false),
+                            icon: const Icon(Icons.flag),
+                            label: const Text("Уход",
+                                style: TextStyle(fontSize: 18))))),
+              ],
             ]),
             const SizedBox(height: 8),
-            OutlinedButton.icon(
-                onPressed: () => _actBoth(),
-                icon: const Icon(Icons.fast_forward),
-                label: const Text("Уже уехали: приход + уход")),
+            if (isFinishCp)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: Colors.green.shade50,
+                  border: Border.all(color: Colors.green.shade400),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: const Text(
+                    "Финишный КП: ставится только приход. Уход здесь не нужен — "
+                    "команда закончила гонку.",
+                    style: TextStyle(fontSize: 12.5)),
+              )
+            else
+              OutlinedButton.icon(
+                  onPressed: () => _actBoth(),
+                  icon: const Icon(Icons.fast_forward),
+                  label: const Text("Уже уехали: приход + уход")),
             if (teamId != null) ...[
               const SizedBox(height: 8),
               Builder(builder: (context) {
