@@ -63,11 +63,11 @@ class AppConfig {
   /// его задаёт организатор в «Штабе организатора».
   static const String raceTitle = 'ТРАНС-ОНЕГО 2027';
 
-  static const String appVersion = '1.10.13+101';
+  static const String appVersion = '1.10.14+102';
 
   /// Отпечаток сборки: меняется вместе с main.dart.
   /// Если в шапке «роли» нет — значит установлен старый main.dart.
-  static const String buildStamp = 'ШТАБ ОРГАНИЗАТОРА • ПИН';
+  static const String buildStamp = 'ШТАБ • РЕЖИМ И РАМКИ ЗА PIN';
   static const String buildTag = 'Связь • 26 КП • команды из базы';
 
   /// Мастер-PIN главного судьи (доступ ко всем КП)
@@ -179,7 +179,7 @@ class AppConfig {
   /// «ваша версия старая, обновитесь из папки». Скачать по этому номеру
   /// нельзя: у файла нет проверенной контрольной суммы.
   /// Обновляется при каждом релизе.
-  static const int latestKnownCode = 101;
+  static const int latestKnownCode = 102;
 
   /// Куда идти за сборками, если скачивание не удалось.
   static const String updateFolderUrl =

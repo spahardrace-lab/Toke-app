@@ -3,6 +3,7 @@ import '../config.dart';
 import '../state/app_state.dart';
 import '../state/update_service.dart';
 import 'directories_screen.dart';
+import 'organizer_gate.dart';
 import 'organizer_screen.dart';
 
 /// Вкладка «Связь / Настройки»: обмен данными с базой, время, режим работы.
@@ -191,7 +192,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
 
-          // ─────────── боевой режим / защита от ошибок ───────────
+          // ─────────── режим гонки и рамки: только штаб ───────────
+          // Судья на КП этими переключателями не пользуется: у роли «КП» их
+          // нет вовсе, а в штабе они за PIN — чтобы не перевести гонку в
+          // демо или не сузить рамки движения одним касанием.
+          if (!state.organizerUnlocked) _hqLockCard(state),
+          if (state.organizerUnlocked)
           Card(
             color: state.liveMode ? Colors.blue.shade50 : Colors.orange.shade50,
             child: Padding(
@@ -255,17 +261,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       await state.setMode(live: v);
                     },
                   ),
-                  Row(children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () => _askSteward(context, state),
-                        icon: const Icon(Icons.badge, size: 18),
-                        label: Text(state.stewardName.trim().isEmpty
-                            ? "Указать судью"
-                            : "Судья: ${state.stewardName}"),
-                      ),
-                    ),
-                  ]),
                   if (state.liveMode)
                     Padding(
                       padding: const EdgeInsets.only(top: 6),
@@ -281,7 +276,45 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
 
-          // ─────────── организатор: настройка гонки ───────────
+          // ─────────── кто судит на этом телефоне (нужно в поле) ───────────
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [
+                    const Icon(Icons.badge, color: Color(0xFF0E4A7A)),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                          state.stewardName.trim().isEmpty
+                              ? 'Судья не указан'
+                              : 'Судья: ${state.stewardName}',
+                          style: const TextStyle(fontWeight: FontWeight.bold)),
+                    ),
+                  ]),
+                  const SizedBox(height: 4),
+                  const Text(
+                      'Фамилия подписывает каждую отметку — видно, кто записал. '
+                      'Это нужно на любом телефоне, в поле и в штабе.',
+                      style: TextStyle(fontSize: 11.5, color: Colors.black54)),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: () => _askSteward(context, state),
+                      icon: const Icon(Icons.edit, size: 18),
+                      label: Text(state.stewardName.trim().isEmpty
+                          ? 'Указать судью'
+                          : 'Изменить фамилию'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+
           Card(
             color: state.organizerUnlocked ? Colors.teal.shade50 : null,
             child: Padding(
@@ -495,48 +528,49 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     value: state.markFeedbackEnabled,
                     onChanged: state.setMarkFeedback,
                   ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    dense: true,
-                    title: const Text('Авто-бэкап ведомости'),
-                    subtitle: const Text(
-                        'После отметок копия уходит в базу (не чаще раза в минуту)'),
-                    value: state.backupEnabled,
-                    onChanged: state.setBackupEnabled,
-                  ),
-                  Text(
-                    state.lastBackupAt == null
-                        ? 'Последний бэкап: ещё не делался'
-                        : 'Последний бэкап: ${_hms(state.lastBackupAt!)}',
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                  const SizedBox(height: 8),
-                  SizedBox(
-                    width: double.infinity,
-                    child: OutlinedButton.icon(
-                      onPressed: () async {
-                        final err = await state.backupVisitsNow();
-                        if (!context.mounted) return;
-                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                            content: Text(
-                                err ?? 'Бэкап ведомости записан в базу')));
-                      },
-                      icon: const Icon(Icons.save_alt, size: 18),
-                      label: const Text('Бэкап сейчас'),
+                  if (state.organizerUnlocked) ...[
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      title: const Text('Авто-бэкап ведомости'),
+                      subtitle: const Text(
+                          'После отметок копия уходит в базу (не чаще раза в минуту)'),
+                      value: state.backupEnabled,
+                      onChanged: state.setBackupEnabled,
                     ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Восстановление ведомости и сброс справочников — в штабе '
-                    'организатора: это стирает данные.',
-                    style: TextStyle(
-                        fontSize: 11, color: Colors.blueGrey.shade700),
-                  ),
+                    Text(
+                      state.lastBackupAt == null
+                          ? 'Последний бэкап: ещё не делался'
+                          : 'Последний бэкап: ${_hms(state.lastBackupAt!)}',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: () async {
+                          final err = await state.backupVisitsNow();
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                              content: Text(
+                                  err ?? 'Бэкап ведомости записан в базу')));
+                        },
+                        icon: const Icon(Icons.save_alt, size: 18),
+                        label: const Text('Бэкап сейчас'),
+                      ),
+                    ),
+                  ] else
+                    const Text(
+                      'Авто-бэкап ведомости и копия в базу — в штабе '
+                      'организатора. Восстановление и сброс справочников — тоже.',
+                      style: TextStyle(fontSize: 11.5, color: Colors.black54),
+                    ),
                 ],
               ),
             ),
           ),
-          // ─────────── рамки времени (старт и движение) ───────────
+          // ─────────── рамки времени (старт и движение): штаб ───────────
+          if (state.organizerUnlocked)
           Card(
             child: Padding(
               padding: const EdgeInsets.all(12),
@@ -619,6 +653,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  /// Карточка-замок: переключатели режима и рамок живут в штабе.
+  ///
+  /// В поле они не нужны: судья на КП отмечает приход/уход, а «демо»,
+  /// «боевой режим» и рамки движения — решения организатора.
+  Widget _hqLockCard(AppState state) {
+    return Card(
+      color: Colors.orange.shade50,
+      child: ListTile(
+        leading: Icon(Icons.lock_outline, color: Colors.orange.shade900),
+        title: const Text('Режим гонки и рамки времени',
+            style: TextStyle(fontWeight: FontWeight.bold)),
+        subtitle: const Text(
+          'Демо/боевой режим, рамки старта и движения, авто-бэкап — '
+          'в штабе организатора. Вход по PIN.',
+          style: TextStyle(fontSize: 12),
+        ),
+        trailing: TextButton(
+          onPressed: () async {
+            await askOrganizerPin(context, state);
+            if (mounted) setState(() {});
+          },
+          child: const Text('PIN'),
+        ),
       ),
     );
   }

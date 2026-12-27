@@ -11,7 +11,9 @@ import 'package:toke_app/data/race_profile.dart';
 import 'package:toke_app/screens/directories_screen.dart';
 import 'package:toke_app/screens/organizer_screen.dart';
 import 'package:toke_app/screens/people_screen.dart';
+import 'package:toke_app/screens/settings_screen.dart';
 import 'package:toke_app/state/app_state.dart';
+import 'package:toke_app/state/update_service.dart';
 
 /// Состояние без сети, готовое к показу экрана.
 ///
@@ -89,6 +91,37 @@ void main() {
 
       expect(find.text('Только просмотр'), findsNothing);
       expect(find.text('Добавить'), findsOneWidget);
+      await _finish(tester, state);
+    });
+  });
+
+  group('Настройки: режим гонки и рамки времени', () {
+    testWidgets('Без PIN нет переключателей боевого режима и рамок',
+        (tester) async {
+      final state = _state();
+      final updates = UpdateService();
+      addTearDown(updates.dispose);
+      await _pump(tester, SettingsScreen(state: state, updates: updates));
+
+      expect(find.text('Режим гонки и рамки времени'), findsOneWidget);
+      expect(find.text('Боевой режим'), findsNothing,
+          reason: 'демо/боевой режим — решение штаба, а не поле');
+      expect(find.text('Применять рамки времени'), findsNothing);
+      expect(find.text('Авто-бэкап ведомости'), findsNothing);
+      // Фамилия судьи нужна на любом телефоне — она остаётся.
+      expect(find.text('Указать судью'), findsOneWidget);
+      await _finish(tester, state);
+    });
+
+    testWidgets('С PIN переключатели на месте', (tester) async {
+      final state = _state(unlocked: true);
+      final updates = UpdateService();
+      addTearDown(updates.dispose);
+      await _pump(tester, SettingsScreen(state: state, updates: updates));
+
+      expect(find.text('Режим гонки и рамки времени'), findsNothing);
+      expect(find.text('Боевой режим'), findsOneWidget);
+      expect(find.text('Авто-бэкап ведомости'), findsOneWidget);
       await _finish(tester, state);
     });
   });
