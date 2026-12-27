@@ -2,11 +2,14 @@ import 'package:flutter/material.dart';
 import '../config.dart';
 import '../state/app_state.dart';
 import '../state/update_service.dart';
-import 'cp_editor.dart';
-import 'race_setup_screen.dart';
-import 'team_editor.dart';
+import 'directories_screen.dart';
+import 'organizer_screen.dart';
 
-/// Вкладка «Связь / Настройки»: команды, КП, обмен данными с базой.
+/// Вкладка «Связь / Настройки»: обмен данными с базой, время, режим работы.
+///
+/// Здесь намеренно НЕТ кнопок «добавить/удалить»: команды, КП, участников и
+/// журнал меняет только штаб — через блок «Организатор» с PIN. Судья в поле
+/// видит эти же списки, но только для просмотра.
 class SettingsScreen extends StatefulWidget {
   final AppState state;
   final UpdateService updates;
@@ -18,8 +21,6 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  int seg = 0; // 0 = команды, 1 = КП
-
   Future<void> _askSteward(BuildContext context, AppState state) async {
     final ctrl = TextEditingController(text: state.stewardName);
     final res = await showDialog<String>(
@@ -43,30 +44,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
     );
     if (res != null) await state.setSteward(res);
-  }
-
-  Future<void> _restoreBackup(BuildContext context) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Восстановить ведомость?'),
-        content: const Text(
-            'Текущие отметки, сходы и статусы будут заменены последней копией из базы.'),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Отмена')),
-          ElevatedButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Восстановить')),
-        ],
-      ),
-    );
-    if (ok != true || !context.mounted) return;
-    final err = await widget.state.restoreVisitsBackup();
-    if (!context.mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(err ?? 'Ведомость восстановлена из бэкапа')));
   }
 
   @override
@@ -330,22 +307,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                   ]),
                   const SizedBox(height: 6),
-                  Text(
-                      'Гонка: «${state.raceTitle}»'
-                      '${state.autonomousMode ? ' · автономный режим' : ''}',
+                  Text('Гонка: «${state.raceTitle}»',
                       style: const TextStyle(fontSize: 12.5)),
                   const SizedBox(height: 8),
                   Wrap(spacing: 8, runSpacing: 4, children: [
-                    if (state.organizerUnlocked) ...[
-                      OutlinedButton.icon(
-                        onPressed: () async {
-                          await Navigator.of(context).push(MaterialPageRoute(
-                              builder: (_) => RaceSetupScreen(state: state)));
-                          if (mounted) setState(() {});
-                        },
-                        icon: const Icon(Icons.tune, size: 18),
-                        label: const Text('Настройка гонки'),
-                      ),
+                    FilledButton.icon(
+                      onPressed: () async {
+                        await openOrganizerArea(context, state);
+                        if (mounted) setState(() {});
+                      },
+                      icon: Icon(
+                          state.organizerUnlocked
+                              ? Icons.admin_panel_settings
+                              : Icons.lock_open,
+                          size: 18),
+                      label: Text(state.organizerUnlocked
+                          ? 'Открыть штаб организатора'
+                          : 'Войти как организатор'),
+                    ),
+                    if (state.organizerUnlocked)
                       TextButton.icon(
                         onPressed: () {
                           state.lockOrganizer();
@@ -354,20 +334,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         icon: const Icon(Icons.lock_outline, size: 18),
                         label: const Text('Заблокировать'),
                       ),
-                    ] else
-                      FilledButton.icon(
-                        onPressed: () async {
-                          await openOrganizerArea(context, state);
-                          if (mounted) setState(() {});
-                        },
-                        icon: const Icon(Icons.lock_open, size: 18),
-                        label: const Text('Войти как организатор'),
-                      ),
                   ]),
                   const SizedBox(height: 4),
                   Text(
-                      'Название гонки, PIN организатора и автономный режим '
-                      '(работа без базы) — здесь.',
+                      'Штаб: название гонки и PIN, команды, КП, участники, '
+                      'очистка журнала и ведомость. В поле этих кнопок нет — '
+                      'только просмотр.',
                       style: TextStyle(
                           fontSize: 11, color: Colors.blueGrey.shade700)),
                 ],
@@ -427,76 +399,51 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ),
 
-          // ─────────── переключатель команд / КП ───────────
-          Row(
-            children: [
-              Expanded(
-                child: SegmentedButton<int>(
-                  segments: const [
-                    ButtonSegment(value: 0, label: Text("Команды")),
-                    ButtonSegment(value: 1, label: Text("КП")),
-                  ],
-                  selected: {seg},
-                  onSelectionChanged: (s) => setState(() => seg = s.first),
-                ),
+          // ─────────── справочники: только просмотр ───────────
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [
+                    const Icon(Icons.list_alt, color: Color(0xFF0E4A7A)),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                          'Команды и КП: ${state.teams.length} / '
+                          '${state.checkpoints.length}',
+                          style: const TextStyle(fontWeight: FontWeight.bold)),
+                    ),
+                  ]),
+                  const SizedBox(height: 4),
+                  const Text(
+                      'Здесь список только для просмотра: в поле команду или КП '
+                      'нельзя удалить случайным нажатием.',
+                      style: TextStyle(fontSize: 11.5, color: Colors.black54)),
+                  const SizedBox(height: 8),
+                  Wrap(spacing: 8, runSpacing: 4, children: [
+                    OutlinedButton.icon(
+                      onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                              builder: (_) => DirectoriesScreen(
+                                  state: state, initialSeg: 0))),
+                      icon: const Icon(Icons.groups_outlined, size: 18),
+                      label: const Text('Команды'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                              builder: (_) => DirectoriesScreen(
+                                  state: state, initialSeg: 1))),
+                      icon: const Icon(Icons.place_outlined, size: 18),
+                      label: const Text('КП'),
+                    ),
+                  ]),
+                ],
               ),
-            ],
+            ),
           ),
-          const SizedBox(height: 10),
-
-          if (seg == 0) ...[
-            ElevatedButton.icon(
-              onPressed: () => showTeamEditor(context, state),
-              icon: const Icon(Icons.person_add),
-              label: const Text("Добавить команду"),
-            ),
-            const SizedBox(height: 8),
-            for (final t in state.teams)
-              Card(
-                child: ListTile(
-                  leading: CircleAvatar(backgroundColor: Color(t.colorValue)),
-                  title: Text(t.title,
-                      style: const TextStyle(fontWeight: FontWeight.bold)),
-                  subtitle: Text(
-                      "код: ${t.id}\n${state.kmFor(t)} км • ${state.statusLabel(t)}"),
-                  isThreeLine: true,
-                  trailing: const Icon(Icons.edit),
-                  onTap: () => showTeamEditor(context, state, t.id),
-                ),
-              ),
-            if (state.teams.isEmpty)
-              const Padding(
-                padding: EdgeInsets.all(20),
-                child: Text("Список команд пуст — нажмите «Добавить команду»",
-                    textAlign: TextAlign.center),
-              ),
-          ] else ...[
-            ElevatedButton.icon(
-              onPressed: () => showCpEditor(context, state),
-              icon: const Icon(Icons.add_location_alt),
-              label: const Text("Добавить КП"),
-            ),
-            const SizedBox(height: 8),
-            for (final c in state.checkpoints)
-              Card(
-                child: ListTile(
-                  leading: CircleAvatar(
-                      backgroundColor:
-                          c.serviced ? Colors.green : Colors.lightBlue,
-                      child: Text("${c.id}",
-                          style: const TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.bold))),
-                  title: Text(c.name),
-                  subtitle: Text("${c.km} км • остановка ${c.stopMin} мин\n"
-                      "${c.lat.toStringAsFixed(5)}, ${c.lng.toStringAsFixed(5)}"),
-                  isThreeLine: true,
-                  trailing: const Icon(Icons.edit),
-                  onTap: () => showCpEditor(context, state, c.id),
-                ),
-              ),
-          ],
-
           const SizedBox(height: 16),
           Card(
             color: Colors.blueGrey.shade50,
@@ -564,30 +511,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     style: const TextStyle(fontSize: 12),
                   ),
                   const SizedBox(height: 8),
-                  Row(children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () async {
-                          final err = await state.backupVisitsNow();
-                          if (!context.mounted) return;
-                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                              content: Text(
-                                  err ?? 'Бэкап ведомости записан в базу')));
-                        },
-                        icon: const Icon(Icons.save_alt, size: 18),
-                        label: const Text('Бэкап сейчас'),
-                      ),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: () async {
+                        final err = await state.backupVisitsNow();
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                            content: Text(
+                                err ?? 'Бэкап ведомости записан в базу')));
+                      },
+                      icon: const Icon(Icons.save_alt, size: 18),
+                      label: const Text('Бэкап сейчас'),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () => _restoreBackup(context),
-                        icon: const Icon(Icons.settings_backup_restore,
-                            size: 18),
-                        label: const Text('Восстановить'),
-                      ),
-                    ),
-                  ]),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Восстановление ведомости и сброс справочников — в штабе '
+                    'организатора: это стирает данные.',
+                    style: TextStyle(
+                        fontSize: 11, color: Colors.blueGrey.shade700),
+                  ),
                 ],
               ),
             ),
@@ -673,32 +617,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ],
               ),
             ),
-          ),
-          const SizedBox(height: 20),
-          const Divider(),
-          TextButton.icon(
-            onPressed: () async {
-              final ok = await showDialog<bool>(
-                context: context,
-                builder: (_) => AlertDialog(
-                  title: const Text("Сбросить справочники?"),
-                  content: const Text(
-                      "Команды и КП вернутся к официальному списку ТОКЕ-2026. "
-                      "Ваши правки будут потеряны."),
-                  actions: [
-                    TextButton(
-                        onPressed: () => Navigator.pop(_, false),
-                        child: const Text("Отмена")),
-                    ElevatedButton(
-                        onPressed: () => Navigator.pop(_, true),
-                        child: const Text("Сбросить")),
-                  ],
-                ),
-              );
-              if (ok == true) await state.resetDirectories();
-            },
-            icon: const Icon(Icons.restore),
-            label: const Text("Сбросить команды и КП к официальным"),
           ),
         ],
       ),

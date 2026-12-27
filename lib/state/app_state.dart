@@ -300,7 +300,7 @@ class AppState extends ChangeNotifier {
   /// Номер Волонтёра/Судьи — подпись каждой отметки (кто записал).
   String stewardName = '';
 
-  /// Настройки мероприятия: название, PIN организатора, автономный режим.
+  /// Настройки мероприятия: название гонки и PIN организатора.
   RaceProfile raceProfile = const RaceProfile();
 
   /// Разблокирован ли вход организатора в этой сессии (PIN введён верно).
@@ -309,13 +309,8 @@ class AppState extends ChangeNotifier {
   /// Название гонки для печати и шапок.
   String get raceTitle => raceProfile.safeTitle;
 
-  /// Автономный режим: работаем без базы, всё на телефоне.
-  bool get autonomousMode => raceProfile.autonomous;
-
-  /// Можно ли ходить в сеть: нужен и рабочий режим, и разрешение сети.
-  /// Автономный режим выключает сеть целиком — иначе «без базы» оставалось
-  /// бы только словом в настройках.
-  bool get canUseNetwork => onlineOverride && !autonomousMode;
+  /// Можно ли ходить в сеть: рабочий режим и разрешение сети.
+  bool get canUseNetwork => onlineOverride;
 
   /// Последняя запись судьи — для сообщения «Записано …» и отмены.
   String? lastRecordInfo;
@@ -453,9 +448,8 @@ class AppState extends ChangeNotifier {
     _raceWindowTimer = Timer.periodic(const Duration(seconds: 15), (_) {
       _checkStartWindow();
     });
-    // Сеть поднимается после чтения настроек (см. _loadLocal): если включён
-    // автономный режим, приложение не должно трогать базу вообще — ни
-    // стартовым опросом, ни таймерами.
+    // Сеть поднимается после чтения настроек (см. _loadLocal), чтобы первый
+    // опрос базы шёл уже с готовыми справочниками.
   }
 
   /// Запуск работы с базой: первый опрос, таймеры опроса и досылки очереди.
@@ -472,14 +466,6 @@ class AppState extends ChangeNotifier {
     _queueTimer = Timer.periodic(const Duration(seconds: 20), (_) {
       if (pendingQueue.isNotEmpty) syncPending();
     });
-  }
-
-  /// Остановить работу с базой (автономный режим).
-  void _stopCloud() {
-    _liveTimer?.cancel();
-    _liveTimer = null;
-    _queueTimer?.cancel();
-    _queueTimer = null;
   }
 
   // ───────────────────────── локальное хранилище ─────────────────────────
@@ -706,12 +692,7 @@ class AppState extends ChangeNotifier {
       notifyListeners();
     }
     try {
-      if (canUseNetwork) {
-        _startCloud();
-      } else if (autonomousMode) {
-        _stopCloud();
-        onlineOverride = false;
-      }
+      if (canUseNetwork) _startCloud();
       if (AppConfig.isOnlineEnabled && canUseNetwork &&
           pendingQueue.isNotEmpty) syncPending();
       _checkStartWindow();
@@ -3134,9 +3115,7 @@ class AppState extends ChangeNotifier {
   /// Записать копию ведомости в базу. null = успех, иначе текст отказа.
   Future<String?> backupVisitsNow() async {
     if (!AppConfig.isOnlineEnabled || !canUseNetwork) {
-      return autonomousMode
-          ? 'автономный режим — бэкап в базу не делается'
-          : 'нет связи с базой — бэкап не сделан';
+      return 'нет связи с базой — бэкап не сделан';
     }
     try {
       final del = await _sendWithRetry(() => http.delete(
@@ -3167,9 +3146,7 @@ class AppState extends ChangeNotifier {
   /// Вернуть ведомость из последней копии в базе. null = успех.
   Future<String?> restoreVisitsBackup() async {
     if (!AppConfig.isOnlineEnabled || !canUseNetwork) {
-      return autonomousMode
-          ? 'автономный режим — восстанавливать нечего, база отключена'
-          : 'нет связи с базой';
+      return 'нет связи с базой';
     }
     try {
       final res = await _get('$_eventsUrl'
@@ -4287,34 +4264,21 @@ class AppState extends ChangeNotifier {
     return found.isEmpty ? null : found.first;
   }
 
-  /// Сохранить настройки мероприятия. Возвращает текст для журнала.
+  /// Сохранить настройки мероприятия. Возвращает название для журнала.
   Future<String> saveRaceProfile(RaceProfile profile) async {
     final normalized = profile.normalized();
     raceProfile = normalized;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('toke_race_profile', normalized.encode());
-    if (!normalized.autonomous && !onlineOverride) {
-      // Вышли из автономного режима — возвращаем работу с базой.
-      onlineOverride = true;
-      _startCloud();
-    }
-    if (normalized.autonomous && onlineOverride) {
-      // Автономный режим — это не только «не отправлять»: приложение не
-      // должно и пробовать, иначе судья видит «нет связи с базой» и ищет
-      // интернет, которого на площадке нет.
-      onlineOverride = false;
-    }
     logEntries.insert(
-        0,
-        '$liveClockLabel — настройка гонки: «${normalized.safeTitle}»'
-        '${normalized.autonomous ? ' • автономный режим' : ''}');
+        0, '$liveClockLabel — настройка гонки: «${normalized.safeTitle}»');
     _trimLog();
     notifyListeners();
     return normalized.safeTitle;
   }
 
-  /// Вход организатора по PIN. Верный PIN открывает настройку гонки до
-  /// перезапуска приложения.
+  /// Вход организатора по PIN. Верный PIN открывает «Штаб организатора»
+  /// до перезапуска приложения.
   bool unlockOrganizer(String pin) {
     if (!raceProfile.checkPin(pin)) return false;
     organizerUnlocked = true;

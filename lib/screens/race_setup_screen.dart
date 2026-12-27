@@ -1,10 +1,10 @@
-// Настройка гонки — вход организатора.
+// Настройка гонки — название и PIN организатора.
 //
-// Зачем отдельный экран: до него название гонки, PIN и режим работы были
-// вкомпилированы в AppConfig, то есть поменять их можно было только новой
-// сборкой APK. На мероприятии это не работает: организатор один раз вводит
-// название, ставит свой PIN и выбирает, работаем ли с базой — и всё это
-// живёт на телефоне, переживает перезапуск и попадает в печать.
+// Зачем отдельный экран: раньше название гонки и PIN были вкомпилированы в
+// AppConfig, то есть поменять их можно было только новой сборкой APK. На
+// мероприятии это не работает: организатор один раз вводит название и ставит
+// свой PIN — и всё это живёт на телефоне, переживает перезапуск и попадает
+// в печать.
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -28,7 +28,6 @@ class RaceSetupScreen extends StatefulWidget {
 class _RaceSetupScreenState extends State<RaceSetupScreen> {
   late final TextEditingController _title;
   late final TextEditingController _pin;
-  late bool _autonomous;
   bool _showPin = false;
 
   @override
@@ -37,7 +36,6 @@ class _RaceSetupScreenState extends State<RaceSetupScreen> {
     final profile = widget.state.raceProfile;
     _title = TextEditingController(text: profile.title);
     _pin = TextEditingController(text: profile.organizerPin);
-    _autonomous = profile.autonomous;
   }
 
   @override
@@ -61,34 +59,30 @@ class _RaceSetupScreenState extends State<RaceSetupScreen> {
               'в шапке ведомостей.')));
       return;
     }
-    final profile = RaceProfile(
-      title: _title.text,
-      organizerPin: pin,
-      autonomous: _autonomous,
-    );
+    final profile = RaceProfile(title: _title.text, organizerPin: pin);
     final saved = await widget.state.saveRaceProfile(profile);
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text('Сохранено: «$saved»'
-            '${_autonomous ? ' · автономный режим' : ''}')));
+    ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Сохранено: «$saved»')));
     Navigator.of(context).pop();
   }
 
   /// Отдать настройки файлом: так их переносят на второй телефон штаба,
   /// где интернета и общей базы может не быть вовсе.
   Future<void> _export() async {
-    final text = const JsonEncoder.withIndent(' ').convert({
-      ...RaceProfile(
-        title: _title.text,
-        organizerPin: _pin.text.trim(),
-        autonomous: _autonomous,
-      ).normalized().toJson(),
-    });
-    final name = 'toke-race-${DateTime.now().toIso8601String().substring(0, 10)}.json';
+    final text = const JsonEncoder.withIndent(' ').convert(
+      RaceProfile(title: _title.text, organizerPin: _pin.text.trim())
+          .normalized()
+          .toJson(),
+    );
+    final name =
+        'toke-race-${DateTime.now().toIso8601String().substring(0, 10)}.json';
     try {
       await Share.shareXFiles(
-        [XFile.fromData(Uint8List.fromList(utf8.encode(text)),
-            name: name, mimeType: 'application/json')],
+        [
+          XFile.fromData(Uint8List.fromList(utf8.encode(text)),
+              name: name, mimeType: 'application/json')
+        ],
         subject: 'Настройки гонки TOKE',
       );
     } catch (error) {
@@ -120,15 +114,14 @@ class _RaceSetupScreenState extends State<RaceSetupScreen> {
       setState(() {
         _title.text = profile.title;
         _pin.text = profile.organizerPin;
-        _autonomous = profile.autonomous;
       });
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
           content: Text('Настройки прочитаны. Проверьте и нажмите «Сохранить».')));
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('Не удалось прочитать файл: $error')));
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Не удалось прочитать файл: $error')));
     }
   }
 
@@ -179,7 +172,7 @@ class _RaceSetupScreenState extends State<RaceSetupScreen> {
             ],
             decoration: InputDecoration(
               border: const OutlineInputBorder(),
-              helperText: '4–8 цифр. Нужен для входа в эту настройку',
+              helperText: '4–8 цифр. Открывает штаб организатора',
               suffixIcon: IconButton(
                 tooltip: _showPin ? 'Скрыть PIN' : 'Показать PIN',
                 icon: Icon(_showPin ? Icons.visibility_off : Icons.visibility),
@@ -187,32 +180,20 @@ class _RaceSetupScreenState extends State<RaceSetupScreen> {
               ),
             ),
           ),
-          const SizedBox(height: 4),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            value: _autonomous,
-            onChanged: (v) => setState(() => _autonomous = v),
-            title: const Text('Автономный режим'),
-            subtitle: const Text(
-                'Мероприятие без базы: отметки, треки и итоги остаются на '
-                'этом телефоне. Печать и выгрузка работают как обычно.'),
-          ),
-          if (_autonomous)
-            Card(
-              color: Colors.deepPurple.shade50,
-              child: const Padding(
-                padding: EdgeInsets.all(10),
-                child: Text(
-                  'Что важно в автономном режиме:\n'
-                  '• отметьте приходы и уходы на этом телефоне — они видны '
-                  'судье, штабу и в печати;\n'
-                  '• другие телефоны данные этого не увидят: общей базы нет;\n'
-                  '• перед разбором выгрузите итоги (PDF/Excel) и треки (GPX) — '
-                  'это единственная копия.',
-                  style: TextStyle(fontSize: 12),
-                ),
+          const SizedBox(height: 12),
+          Card(
+            color: Colors.teal.shade50,
+            child: const Padding(
+              padding: EdgeInsets.all(10),
+              child: Text(
+                'PIN знают только организаторы. Он нужен, чтобы в поле никто '
+                'случайно не удалил команду, КП или участника и не стёр журнал.\n\n'
+                'Файл настроек (кнопки в шапке) переносит название и PIN на '
+                'другой телефон штаба.',
+                style: TextStyle(fontSize: 12),
               ),
             ),
+          ),
           const SizedBox(height: 12),
           Row(children: [
             Expanded(
@@ -235,47 +216,4 @@ class _RaceSetupScreenState extends State<RaceSetupScreen> {
       ),
     );
   }
-}
-
-/// Диалог входа организатора: просит PIN и, если он верный, открывает
-/// [RaceSetupScreen]. Возвращает true, если вход состоялся.
-Future<bool> openOrganizerArea(BuildContext context, AppState state) async {
-  final ctrl = TextEditingController();
-  final pin = await showDialog<String>(
-    context: context,
-    builder: (ctx) => AlertDialog(
-      title: const Text('Вход организатора'),
-      content: TextField(
-        controller: ctrl,
-        autofocus: true,
-        keyboardType: TextInputType.number,
-        obscureText: true,
-        decoration: const InputDecoration(
-          labelText: 'PIN организатора',
-          helperText: 'По умолчанию 2025 — смените в настройке гонки',
-          border: OutlineInputBorder(),
-        ),
-        onSubmitted: (value) => Navigator.pop(ctx, value),
-      ),
-      actions: [
-        TextButton(
-            onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
-        ElevatedButton(
-            onPressed: () => Navigator.pop(ctx, ctrl.text),
-            child: const Text('Войти')),
-      ],
-    ),
-  );
-  if (pin == null) return false;
-  if (!state.unlockOrganizer(pin)) {
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('PIN не подошёл.')));
-    }
-    return false;
-  }
-  if (!context.mounted) return true;
-  await Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => RaceSetupScreen(state: state)));
-  return true;
 }

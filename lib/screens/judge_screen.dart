@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../config.dart';
 import '../state/app_state.dart';
+import 'organizer_gate.dart';
 import '../models/models.dart';
 import 'team_editor.dart';
 
@@ -647,10 +648,40 @@ class _JudgeScreenState extends State<JudgeScreen> {
                   child: Text("Журнал",
                       style:
                           TextStyle(fontWeight: FontWeight.bold, fontSize: 16))),
+              // Очистка журнала — действие штаба: в поле одна неверная
+              // кнопка стирает след того, что происходило на дистанции.
               TextButton.icon(
-                  onPressed: state.clearLog,
-                  icon: const Icon(Icons.clear_all, size: 18),
-                  label: const Text("Очистить")),
+                  onPressed: () async {
+                    if (!state.organizerUnlocked) {
+                      final ok = await requireOrganizer(context, state);
+                      if (!ok) return;
+                    }
+                    if (!context.mounted) return;
+                    final sure = await showDialog<bool>(
+                      context: context,
+                      builder: (ctx) => AlertDialog(
+                        title: const Text('Очистить журнал?'),
+                        content: const Text('Записи журнала на этом телефоне '
+                            'будут удалены. Отметки в ведомости остаются.'),
+                        actions: [
+                          TextButton(
+                              onPressed: () => Navigator.pop(ctx, false),
+                              child: const Text('Отмена')),
+                          ElevatedButton(
+                              onPressed: () => Navigator.pop(ctx, true),
+                              child: const Text('Очистить')),
+                        ],
+                      ),
+                    );
+                    if (sure == true) state.clearLog();
+                  },
+                  icon: Icon(state.organizerUnlocked
+                      ? Icons.clear_all
+                      : Icons.lock_outline,
+                      size: 18),
+                  label: Text(state.organizerUnlocked
+                      ? "Очистить"
+                      : "Очистить (PIN)")),
             ]),
             const SizedBox(height: 4),
             for (final l in state.logEntries.take(60))

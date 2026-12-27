@@ -1,8 +1,8 @@
-// Настройка гонки и автономный режим.
+// Настройка гонки: название и PIN организатора.
 //
 // Жалоба-задача: «название гонки и PIN меняются только новой сборкой».
-// Здесь проверяется модель настроек (файл, валидация, PIN) и то, что
-// автономный режим действительно выключает базу, а не только пишет плашку.
+// Здесь проверяется модель настроек (файл, валидация, PIN), вход организатора
+// и то, что настройки переживают перезапуск приложения.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:toke_app/data/race_profile.dart';
@@ -46,13 +46,11 @@ void main() {
     });
 
     test('Файл настроек читается, мусор и битый JSON — отказ', () {
-      const profile = RaceProfile(
-          title: 'ГОНКА 2027', organizerPin: '4321', autonomous: true);
+      const profile = RaceProfile(title: 'ГОНКА 2027', organizerPin: '4321');
       final restored = RaceProfile.parse(profile.encode());
       expect(restored, isNotNull);
       expect(restored!.title, 'ГОНКА 2027');
       expect(restored.organizerPin, '4321');
-      expect(restored.autonomous, isTrue);
 
       expect(RaceProfile.parse('<html>логин</html>'), isNull);
       expect(RaceProfile.parse('{"title": "x"}')!.title, 'x');
@@ -75,48 +73,20 @@ void main() {
     });
   });
 
-  group('Автономный режим', () {
-    test('Включается сохранением настроек и выключает сеть', () async {
-      final state = await _state();
-      expect(state.canUseNetwork, isTrue);
-
-      await state.saveRaceProfile(const RaceProfile(
-          title: 'ГОНКА БЕЗ СЕТИ', organizerPin: '5555', autonomous: true));
-
-      expect(state.autonomousMode, isTrue);
-      expect(state.canUseNetwork, isFalse,
-          reason: 'в автономном режиме сеть не используется вообще');
-      expect(state.raceTitle, 'ГОНКА БЕЗ СЕТИ');
-      state.dispose();
-    });
-
-    test('Бэкап в базу в автономном режиме объясняет отказ', () async {
-      final state = await _state();
-      await state.saveRaceProfile(
-          const RaceProfile(organizerPin: '5555', autonomous: true));
-      final err = await state.backupVisitsNow();
-      expect(err, isNotNull);
-      expect(err, contains('автономный'));
-      state.dispose();
-    });
-
-    test('Настройки переживают перезапуск', () async {
+  group('Настройки переживают перезапуск', () {
+    test('Название и PIN читаются после старта заново', () async {
       SharedPreferences.setMockInitialValues({});
       final first = AppState(onlineOverride: true);
       await Future<void>.delayed(const Duration(milliseconds: 50));
       await first.saveRaceProfile(const RaceProfile(
-          title: 'ГОНКА ПОСЛЕ ПЕРЕЗАПУСКА',
-          organizerPin: '7777',
-          autonomous: true));
+          title: 'ГОНКА ПОСЛЕ ПЕРЕЗАПУСКА', organizerPin: '7777'));
       first.dispose();
 
       final second = AppState(onlineOverride: true);
       await Future<void>.delayed(const Duration(milliseconds: 80));
       expect(second.raceTitle, 'ГОНКА ПОСЛЕ ПЕРЕЗАПУСКА');
-      expect(second.autonomousMode, isTrue);
-      expect(second.canUseNetwork, isFalse,
-          reason: 'после перезапуска автономный режим не должен тянуть базу');
       expect(second.unlockOrganizer('7777'), isTrue);
+      expect(second.organizerUnlocked, isTrue);
       second.dispose();
     });
   });

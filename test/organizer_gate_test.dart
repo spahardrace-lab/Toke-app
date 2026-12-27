@@ -1,0 +1,120 @@
+// «Штаб организатора»: изменение данных — только за PIN.
+//
+// Задача от организатора: «полная настройка с блока организатор, даже сброс
+// журнала только оттуда, чтоб в поле ничего не удалить и не добавить».
+// Здесь проверяется именно это: пока PIN не введён, кнопок «добавить»,
+// «удалить» и «очистить журнал» на экранах нет.
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:toke_app/data/race_profile.dart';
+import 'package:toke_app/screens/directories_screen.dart';
+import 'package:toke_app/screens/organizer_screen.dart';
+import 'package:toke_app/screens/people_screen.dart';
+import 'package:toke_app/state/app_state.dart';
+
+Future<AppState> _state({bool unlocked = false}) async {
+  SharedPreferences.setMockInitialValues({});
+  final state = AppState(onlineOverride: false);
+  await Future<void>.delayed(const Duration(milliseconds: 50));
+  state.role = AppRole.staff;
+  if (unlocked) state.unlockOrganizer(RaceProfile.defaultOrganizerPin);
+  return state;
+}
+
+Future<void> _pump(WidgetTester tester, Widget screen) async {
+  tester.view.physicalSize = const Size(1080, 2220);
+  tester.view.devicePixelRatio = 3.0;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(MaterialApp(home: screen));
+  await tester.pump(const Duration(milliseconds: 200));
+}
+
+void main() {
+  group('Справочники (команды и КП)', () {
+    testWidgets('Без PIN нет кнопок добавления и правки', (tester) async {
+      final state = await _state();
+      await _pump(tester, DirectoriesScreen(state: state));
+
+      expect(find.text('Только просмотр'), findsOneWidget);
+      expect(find.text('Добавить команду'), findsNothing,
+          reason: 'добавлять команды в поле нельзя');
+      expect(find.text('Добавить КП'), findsNothing);
+      state.dispose();
+    });
+
+    testWidgets('После PIN появляется добавление команды', (tester) async {
+      final state = await _state(unlocked: true);
+      await _pump(tester, DirectoriesScreen(state: state));
+
+      expect(find.text('Только просмотр'), findsNothing);
+      expect(find.text('Добавить команду'), findsOneWidget);
+      await tester.tap(find.text('КП'));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('Добавить КП'), findsOneWidget);
+      state.dispose();
+    });
+  });
+
+  group('Участники', () {
+    testWidgets('Без PIN — только просмотр, без «Добавить»', (tester) async {
+      final state = await _state();
+      await _pump(tester, PeopleScreen(state: state));
+
+      expect(find.text('Только просмотр'), findsOneWidget);
+      expect(find.text('Добавить'), findsNothing);
+      expect(find.byIcon(Icons.delete_outline), findsNothing);
+      state.dispose();
+    });
+
+    testWidgets('С PIN можно добавлять участников', (tester) async {
+      final state = await _state(unlocked: true);
+      await _pump(tester, PeopleScreen(state: state));
+
+      expect(find.text('Только просмотр'), findsNothing);
+      expect(find.text('Добавить'), findsOneWidget);
+      state.dispose();
+    });
+  });
+
+  group('Штаб организатора', () {
+    testWidgets('Закрыт без PIN: видны только «Ввести PIN»', (tester) async {
+      final state = await _state();
+      await _pump(tester, OrganizerScreen(state: state));
+
+      expect(find.text('Доступ только у организатора'), findsOneWidget);
+      expect(find.text('Ввести PIN'), findsOneWidget);
+      expect(find.text('Очистить журнал'), findsNothing);
+      expect(find.text('Настройка гонки: название и PIN'), findsNothing);
+      state.dispose();
+    });
+
+    testWidgets('Открыт после PIN: настройка, справочники, журнал', (tester) async {
+      final state = await _state(unlocked: true);
+      await _pump(tester, OrganizerScreen(state: state));
+
+      expect(find.text('Настройка гонки: название и PIN'), findsOneWidget);
+      expect(find.text('Добавить или изменить команду/КП'), findsOneWidget);
+      expect(find.text('Добавить и распределить участников'), findsOneWidget);
+      expect(find.text('Очистить журнал'), findsOneWidget);
+      expect(find.text('Сбросить команды и КП к официальным'), findsOneWidget);
+      state.dispose();
+    });
+
+    testWidgets('Блокировка закрывает штаб снова', (tester) async {
+      final state = await _state(unlocked: true);
+      state.lockOrganizer();
+      await _pump(tester, OrganizerScreen(state: state));
+
+      expect(find.text('Доступ только у организатора'), findsOneWidget);
+      state.dispose();
+    });
+  });
+
+  testWidgets('Неверный PIN не открывает штаб', (tester) async {
+    final state = await _state();
+    expect(state.unlockOrganizer('0000'), isFalse);
+    expect(state.organizerUnlocked, isFalse);
+    state.dispose();
+  });
+}

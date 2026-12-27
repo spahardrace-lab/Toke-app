@@ -37,16 +37,6 @@ class _ConnectionBannerState extends State<ConnectionBanner> {
       animation: widget.state,
       builder: (context, _) {
         final s = widget.state;
-        // Автономный режим: сети нет по решению организатора, и это важно
-        // понимать судье — данные живут только на этом телефоне.
-        if (s.autonomousMode) {
-          return _strip(
-            color: const Color(0xFF4A3B8C),
-            icon: Icons.wifi_off,
-            title: 'АВТОНОМНЫЙ РЕЖИМ',
-            subtitle: 'Всё на этом телефоне — база не используется',
-          );
-        }
         // Офлайн-сборка: сервера нет по построению — плашка не о чём.
         if (!s.onlineOverride) return const SizedBox.shrink();
 

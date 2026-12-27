@@ -5,13 +5,15 @@ import 'dart:convert';
 /// Зачем отдельно от `AppConfig`: в `AppConfig` значения вкомпилированы в
 /// сборку, и чтобы поменять название гонки или PIN организатора, пришлось бы
 /// собирать новый APK. Здесь всё живёт на телефоне: организатор вводит
-/// название, ставит свой PIN, включает автономный режим — и это переживает
-/// перезапуск. Название печатается в шапке ведомостей и листа стоянок.
+/// название и ставит свой PIN, и это переживает перезапуск. Название
+/// печатается в шапке ведомостей и листа стоянок.
+///
+/// Тот же PIN открывает «Штаб организатора»: добавление и правку команд, КП,
+/// участников и сброс журнала. В поле эти кнопки не нужны — и опасны.
 class RaceProfile {
   const RaceProfile({
     this.title = defaultTitle,
     this.organizerPin = defaultOrganizerPin,
-    this.autonomous = false,
   });
 
   /// Название по умолчанию — как было в сборке до появления настроек.
@@ -26,25 +28,16 @@ class RaceProfile {
 
   final String title;
 
-  /// PIN организатора: 4–8 цифр. Даёт доступ к настройке гонки.
+  /// PIN организатора: 4–8 цифр. Открывает «Штаб организатора».
   final String organizerPin;
-
-  /// Автономный режим: мероприятие проводится без базы.
-  ///
-  /// Данные не уходят в сеть и не тянутся из неё — всё на телефоне:
-  /// отметки, треки, итоги и печать. Так работает площадка без интернета
-  /// (или когда базу специально не трогают).
-  final bool autonomous;
 
   RaceProfile copyWith({
     String? title,
     String? organizerPin,
-    bool? autonomous,
   }) =>
       RaceProfile(
         title: title ?? this.title,
         organizerPin: organizerPin ?? this.organizerPin,
-        autonomous: autonomous ?? this.autonomous,
       );
 
   /// Название, пригодное к печати: обрезано по длине, без пустоты.
@@ -82,7 +75,6 @@ class RaceProfile {
   Map<String, dynamic> toJson() => {
         'title': title,
         'organizerPin': organizerPin,
-        'autonomous': autonomous,
       };
 
   String encode() => jsonEncode(toJson());
@@ -105,7 +97,6 @@ class RaceProfile {
     return RaceProfile(
       title: title.trim().isEmpty ? defaultTitle : title,
       organizerPin: validPin(pin) ? pin.trim() : defaultOrganizerPin,
-      autonomous: map['autonomous'] == true,
     );
   }
 }
