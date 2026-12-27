@@ -9,3 +9,6 @@ android/app/.gradle/
 *.aab
 .flutter-plugins
 .flutter-plugins-dependencies
+
+# печатные макеты из test/print_preview_test.dart
+preview/

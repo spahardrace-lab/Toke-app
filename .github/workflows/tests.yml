@@ -1,0 +1,107 @@
+name: Tests
+
+# Быстрый прогон analyze + test без сборки APK.
+#
+# Зачем отдельно от build-apk.yml: сборка APK идёт 5+ минут и падает на тестах
+# так, что не видно, какой именно тест упал (лог шага скачивается не всегда,
+# например из закрытой песочницы). Здесь тот же Flutter 3.24.5, но:
+#   • падения печатаются аннотациями `::error::` (их видно в API и в UI
+#     вкладки Actions → Checks), и
+#   • итоговый отчёт кладётся комментарием к коммиту — его можно прочитать
+#     через api.github.com из любого окружения.
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: write # комментарий к коммиту с отчётом
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          # Та же версия, что в build-apk.yml: проверки должны совпадать.
+          flutter-version: '3.24.5'
+          channel: stable
+          cache: true
+
+      - name: Get packages
+        run: flutter pub get
+
+      - name: Analyze
+        run: |
+          set +e
+          flutter analyze > analyze.log 2>&1
+          echo "$?" > analyze.code
+          tr '\r' '\n' < analyze.log | tail -60
+          exit 0
+
+      - name: Test
+        run: |
+          set +e
+          flutter test --no-pub -r expanded --timeout 900s > test.log 2>&1
+          echo "$?" > test.code
+          tr '\r' '\n' < test.log | tail -80
+          exit 0
+
+      - name: Report
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          A=$(cat analyze.code 2>/dev/null || echo 1)
+          T=$(cat test.code 2>/dev/null || echo 1)
+          echo "analyze=$A test=$T"
+
+          # Что именно упало: строки тестов с [E], ошибки компиляции и итоги.
+          tr '\r' '\n' < analyze.log 2>/dev/null \
+            | grep -E '^\s*(error|warning) •' | head -20 > failures.txt
+          tr '\r' '\n' < test.log 2>/dev/null \
+            | grep -E '\[E\]|Failed to load|Error: |Some tests failed|^[0-9]+:[0-9]+ ' \
+            | head -40 >> failures.txt
+
+          {
+            echo "## Tests: analyze=$A, test=$T"
+            echo
+            echo '```'
+            tail -20 analyze.log 2>/dev/null || true
+            echo '---'
+            tail -15 test.log 2>/dev/null || true
+            echo '```'
+            echo
+            echo '```'
+            cat failures.txt 2>/dev/null || true
+            echo '```'
+          } > report.md
+
+          # Аннотации: до 20 строк, чтобы падения были видны и без комментария.
+          head -20 failures.txt | while IFS= read -r line; do
+            [ -n "$line" ] && echo "::error title=CI::${line//::/ }"
+          done || true
+
+          if [ "$A" -ne 0 ] || [ "$T" -ne 0 ]; then
+            jq -Rs '{body: .}' < report.md > report.json
+            code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H 'Accept: application/vnd.github+json' \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/comments" \
+              -d @report.json)
+            echo "commit comment: HTTP $code"
+            if [ "$code" -ge 300 ]; then
+              echo '::warning::Не удалось оставить комментарий к коммиту (нет contents: write)'
+            fi
+            exit 1
+          fi
+          echo "OK: analyze и тесты прошли"
