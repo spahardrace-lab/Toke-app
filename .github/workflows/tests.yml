@@ -79,6 +79,10 @@ jobs:
           tr '\r' '\n' < test.log 2>/dev/null \
             | grep -E '\[E\]|Failed to load|Error: |Some tests failed| -[0-9]+:|^[0-9]+:[0-9]+ ' \
             | head -60 >> failures.txt
+          # Текст ошибки: в подробном отчёте он напечатан ПЕРЕД строкой [E].
+          # Без этих строк комментарий говорит «тест упал», но не почему.
+          tr '\r' '\n' < test.log 2>/dev/null \
+            | grep -B 25 -E '\[E\]' | head -200 >> failures.txt
 
           {
             echo "## Tests: analyze=$A, test=$T"

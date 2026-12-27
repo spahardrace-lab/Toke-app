@@ -16,13 +16,21 @@ import 'package:toke_app/state/app_state.dart';
 /// Состояние без сети, готовое к показу экрана.
 ///
 /// Важно: здесь НЕЛЬЗЯ ждать `Future.delayed` — внутри testWidgets время
-/// искусственное, и такое ожидание повесит тест до таймаута.
+/// искусственное, и такое ожидание повесит тест до таймаута. Чтение настроек
+/// докручиваем кадром: иначе таймеры состояния заведутся после dispose.
 AppState _state({bool unlocked = false}) {
   SharedPreferences.setMockInitialValues({});
   final state = AppState(onlineOverride: false);
   state.role = AppRole.staff;
   if (unlocked) state.unlockOrganizer(RaceProfile.defaultOrganizerPin);
   return state;
+}
+
+/// Убрать экран и только потом освободить состояние.
+Future<void> _finish(WidgetTester tester, AppState state) async {
+  await tester.pumpWidget(const SizedBox());
+  await tester.pump(const Duration(seconds: 2));
+  state.dispose();
 }
 
 Future<void> _pump(WidgetTester tester, Widget screen) async {
@@ -43,7 +51,7 @@ void main() {
       expect(find.text('Добавить команду'), findsNothing,
           reason: 'добавлять команды в поле нельзя');
       expect(find.text('Добавить КП'), findsNothing);
-      state.dispose();
+      await _finish(tester, state);
     });
 
     testWidgets('После PIN появляется добавление команды', (tester) async {
@@ -55,7 +63,7 @@ void main() {
       await tester.tap(find.text('КП'));
       await tester.pump(const Duration(milliseconds: 200));
       expect(find.text('Добавить КП'), findsOneWidget);
-      state.dispose();
+      await _finish(tester, state);
     });
   });
 
@@ -67,7 +75,7 @@ void main() {
       expect(find.text('Только просмотр'), findsOneWidget);
       expect(find.text('Добавить'), findsNothing);
       expect(find.byIcon(Icons.delete_outline), findsNothing);
-      state.dispose();
+      await _finish(tester, state);
     });
 
     testWidgets('С PIN можно добавлять участников', (tester) async {
@@ -76,7 +84,7 @@ void main() {
 
       expect(find.text('Только просмотр'), findsNothing);
       expect(find.text('Добавить'), findsOneWidget);
-      state.dispose();
+      await _finish(tester, state);
     });
   });
 
@@ -89,7 +97,7 @@ void main() {
       expect(find.text('Ввести PIN'), findsOneWidget);
       expect(find.text('Очистить журнал'), findsNothing);
       expect(find.text('Настройка гонки: название и PIN'), findsNothing);
-      state.dispose();
+      await _finish(tester, state);
     });
 
     testWidgets('Открыт после PIN: настройка, справочники, журнал', (tester) async {
@@ -101,7 +109,7 @@ void main() {
       expect(find.text('Добавить и распределить участников'), findsOneWidget);
       expect(find.text('Очистить журнал'), findsOneWidget);
       expect(find.text('Сбросить команды и КП к официальным'), findsOneWidget);
-      state.dispose();
+      await _finish(tester, state);
     });
 
     testWidgets('Блокировка закрывает штаб снова', (tester) async {
@@ -110,7 +118,7 @@ void main() {
       await _pump(tester, OrganizerScreen(state: state));
 
       expect(find.text('Доступ только у организатора'), findsOneWidget);
-      state.dispose();
+      await _finish(tester, state);
     });
   });
 
@@ -118,6 +126,6 @@ void main() {
     final state = _state();
     expect(state.unlockOrganizer('0000'), isFalse);
     expect(state.organizerUnlocked, isFalse);
-    state.dispose();
+    await _finish(tester, state);
   });
 }
