@@ -12,3 +12,9 @@ android/app/.gradle/
 
 # печатные макеты из test/print_preview_test.dart
 preview/
+
+# python-кэш инструментов
+__pycache__/
+
+# транспорт сборки из CI (dist/*.apk)
+dist/

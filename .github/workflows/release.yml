@@ -15,9 +15,14 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      transport_to_branch:
+        description: 'Передать собранный APK коммитом в эту же ветку (для публикации на Диск без секретов)'
+        type: boolean
+        default: false
 
 permissions:
-  contents: read
+  contents: write # публикация на Диск (секреты) или передача APK коммитом
 
 concurrency:
   group: release-${{ github.ref }}
@@ -104,6 +109,20 @@ jobs:
             --apk "TOKE-${VERSION/+/-}-release.apk" \
             --version "$VERSION" \
             --code "$CODE"
+
+      - name: Hand over APK in a branch
+        # Нужно, когда секретов GDRIVE_* нет: APK уезжает коммитом в ветку,
+        # откуда его можно забрать и выложить на Диск. Артефакт Actions для
+        # этого не годится — из закрытых окружений он не скачивается.
+        if: inputs.transport_to_branch
+        run: |
+          git config user.name 'TOKE release bot'
+          git config user.email 'actions@users.noreply.github.com'
+          mkdir -p dist
+          cp TOKE-*-release.apk dist/
+          git add -f dist/*.apk
+          git commit -m "transport: APK ${VERSION} для публикации на Диск"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
 
       - name: Publish skipped — no Drive credentials
         if: env.GDRIVE_REFRESH_TOKEN == ''
