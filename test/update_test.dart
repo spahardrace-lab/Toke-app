@@ -28,6 +28,20 @@ Map<String, String> build46() => {
       'url': AppConfig.downloadUrl('1Boxwm4TNY68b8NqMJfVD1hJjU8AmU9O8'),
     };
 
+/// Номер сборки «новее установленной»: тест не должен ломаться при выпуске.
+String nextCode() =>
+    (int.parse(AppConfig.appVersion.split('+').last) + 1).toString();
+
+Map<String, dynamic> nextBuild({String sha = 'b'}) => {
+      'version': '${AppConfig.appVersion.split('+').first}+${nextCode()}',
+      'code': nextCode(),
+      'name': 'TOKE-next-release.apk',
+      'bytes': '44000000',
+      'sha256': sha * 64,
+      'url': AppConfig.downloadUrl('nextFileId'),
+      'fileId': 'nextFileId',
+    };
+
 void main() {
   test('Новая сборка определяется по номеру, а не по строке', () {
     final builds = [build46()];
@@ -190,21 +204,7 @@ void main() {
       if (request.url.host == 'drive.usercontent.google.com') {
         return http.Response('Too Many Requests', 429);
       }
-      return http.Response(
-          jsonEncode({
-            'builds': [
-              {
-                'version': '1.10.10+99',
-                'code': '99',
-                'name': 'TOKE-1.10.10-99-release.apk',
-                'bytes': '44000000',
-                'sha256': 'b' * 64,
-                'url': AppConfig.downloadUrl('fileIdOf99'),
-                'fileId': 'fileIdOf99',
-              }
-            ],
-          }),
-          200);
+      return http.Response(jsonEncode({'builds': [nextBuild()]}), 200);
     });
     final service = UpdateService(client: client, minInterval: Duration.zero);
 
@@ -212,11 +212,11 @@ void main() {
 
     expect(found, isTrue, reason: 'зеркало должно спасти проверку');
     expect(service.state, UpdateState.available);
-    expect(service.availableBuild?['code'], '99');
-    expect(service.availableBuild?['url'], contains('fileIdOf99'));
+    expect(service.availableBuild?['code'], nextCode());
+    expect(service.availableBuild?['url'], contains('nextFileId'));
     expect(service.lastError, isNull,
         reason: 'ошибка основного адреса не должна оставаться в статусе');
-    expect(service.statusText, contains('99'));
+    expect(service.statusText, contains(nextCode()));
     service.dispose();
   });
 
@@ -245,15 +245,7 @@ void main() {
       if (fail) return http.Response('nope', 503);
       return http.Response(
           jsonEncode({
-            'builds': [
-              {
-                'version': '1.10.10+99',
-                'code': '99',
-                'bytes': '44000000',
-                'sha256': 'c' * 64,
-                'url': AppConfig.downloadUrl('another'),
-              }
-            ],
+            'builds': [nextBuild(sha: 'c')]
           }),
           200);
     });
@@ -265,7 +257,7 @@ void main() {
     fail = false;
     await service.checkForUpdate();
 
-    expect(service.availableBuild?['code'], '99');
+    expect(service.availableBuild?['code'], nextCode());
     expect(service.lastError, isNull);
     expect(service.statusText, isNot(contains('Проверить не удалось')));
     service.dispose();
