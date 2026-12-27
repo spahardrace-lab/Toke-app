@@ -178,10 +178,18 @@ flutter test test/visual_check.dart --update-goldens         # перерисо�
 | `GDRIVE_CLIENT_SECRET` | его секрет |
 | `GDRIVE_REFRESH_TOKEN` | выдаётся один раз владельцем папки сборок |
 
-Refresh token получают так: в Google Cloud Console включить **Google Drive API**,
-создать OAuth-клиент «Desktop app», затем один раз пройти авторизацию с доступом
-к Диску и сохранить `refresh_token` из ответа. Токен даёт доступ к папке сборок —
-держите его только в секретах, не в коде.
+Refresh token выдаёт скрипт (один раз, 5 минут):
+
+```bash
+export GDRIVE_CLIENT_ID=...      # OAuth-клиент типа «TVs and Limited Input devices»
+export GDRIVE_CLIENT_SECRET=...
+python3 tools/get_drive_token.py  # покажет код и напечатает refresh token
+```
+
+Перед этим в Google Cloud Console: включить **Google Drive API**, OAuth consent
+screen (External, себя в Test users), создать клиент **TVs and Limited Input
+devices**. Токен даёт доступ к папке сборок — держите его только в секретах
+GitHub, не в коде и не в переписке.
 
 **Вручную (как раньше).** Если секретов нет, публикация остаётся ручной:
 
