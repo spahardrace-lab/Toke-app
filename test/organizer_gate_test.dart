@@ -13,10 +13,13 @@ import 'package:toke_app/screens/organizer_screen.dart';
 import 'package:toke_app/screens/people_screen.dart';
 import 'package:toke_app/state/app_state.dart';
 
-Future<AppState> _state({bool unlocked = false}) async {
+/// Состояние без сети, готовое к показу экрана.
+///
+/// Важно: здесь НЕЛЬЗЯ ждать `Future.delayed` — внутри testWidgets время
+/// искусственное, и такое ожидание повесит тест до таймаута.
+AppState _state({bool unlocked = false}) {
   SharedPreferences.setMockInitialValues({});
   final state = AppState(onlineOverride: false);
-  await Future<void>.delayed(const Duration(milliseconds: 50));
   state.role = AppRole.staff;
   if (unlocked) state.unlockOrganizer(RaceProfile.defaultOrganizerPin);
   return state;
@@ -33,7 +36,7 @@ Future<void> _pump(WidgetTester tester, Widget screen) async {
 void main() {
   group('Справочники (команды и КП)', () {
     testWidgets('Без PIN нет кнопок добавления и правки', (tester) async {
-      final state = await _state();
+      final state = _state();
       await _pump(tester, DirectoriesScreen(state: state));
 
       expect(find.text('Только просмотр'), findsOneWidget);
@@ -44,7 +47,7 @@ void main() {
     });
 
     testWidgets('После PIN появляется добавление команды', (tester) async {
-      final state = await _state(unlocked: true);
+      final state = _state(unlocked: true);
       await _pump(tester, DirectoriesScreen(state: state));
 
       expect(find.text('Только просмотр'), findsNothing);
@@ -58,7 +61,7 @@ void main() {
 
   group('Участники', () {
     testWidgets('Без PIN — только просмотр, без «Добавить»', (tester) async {
-      final state = await _state();
+      final state = _state();
       await _pump(tester, PeopleScreen(state: state));
 
       expect(find.text('Только просмотр'), findsOneWidget);
@@ -68,7 +71,7 @@ void main() {
     });
 
     testWidgets('С PIN можно добавлять участников', (tester) async {
-      final state = await _state(unlocked: true);
+      final state = _state(unlocked: true);
       await _pump(tester, PeopleScreen(state: state));
 
       expect(find.text('Только просмотр'), findsNothing);
@@ -79,7 +82,7 @@ void main() {
 
   group('Штаб организатора', () {
     testWidgets('Закрыт без PIN: видны только «Ввести PIN»', (tester) async {
-      final state = await _state();
+      final state = _state();
       await _pump(tester, OrganizerScreen(state: state));
 
       expect(find.text('Доступ только у организатора'), findsOneWidget);
@@ -90,7 +93,7 @@ void main() {
     });
 
     testWidgets('Открыт после PIN: настройка, справочники, журнал', (tester) async {
-      final state = await _state(unlocked: true);
+      final state = _state(unlocked: true);
       await _pump(tester, OrganizerScreen(state: state));
 
       expect(find.text('Настройка гонки: название и PIN'), findsOneWidget);
@@ -102,7 +105,7 @@ void main() {
     });
 
     testWidgets('Блокировка закрывает штаб снова', (tester) async {
-      final state = await _state(unlocked: true);
+      final state = _state(unlocked: true);
       state.lockOrganizer();
       await _pump(tester, OrganizerScreen(state: state));
 
@@ -112,7 +115,7 @@ void main() {
   });
 
   testWidgets('Неверный PIN не открывает штаб', (tester) async {
-    final state = await _state();
+    final state = _state();
     expect(state.unlockOrganizer('0000'), isFalse);
     expect(state.organizerUnlocked, isFalse);
     state.dispose();
