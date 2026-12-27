@@ -27,10 +27,15 @@ AppState _state({bool unlocked = false}) {
 }
 
 /// Убрать экран и только потом освободить состояние.
+///
+/// 4 секунды — не «на всякий случай»: состояние при старте ставит
+/// `Future.delayed(3 s)` (возобновление трекера), и без прокрутки этого
+/// времени тест падает с «A Timer is still pending».
 Future<void> _finish(WidgetTester tester, AppState state) async {
   await tester.pumpWidget(const SizedBox());
-  await tester.pump(const Duration(seconds: 2));
+  await tester.pump(const Duration(seconds: 4));
   state.dispose();
+  await tester.pump(const Duration(seconds: 1));
 }
 
 Future<void> _pump(WidgetTester tester, Widget screen) async {
