@@ -9,7 +9,6 @@ import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../data/night_stops.dart';
-import '../config.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
 
@@ -646,7 +645,7 @@ class _ResultsPrintScreenState extends State<ResultsPrintScreen> {
                     '${_categories[_category]} • ${teams.length} команд • '
                     'КП ${chunk.first.id}–${chunk.last.id} '
                     '(${chunkIndex + 1} из ${chunks.length}) • '
-                    _st.raceTitle,
+                    '${_st.raceTitle}',
                     style: const pw.TextStyle(
                         fontSize: 7.5, color: PdfColors.grey800)),
                 pw.Text('сформировано $generated',
