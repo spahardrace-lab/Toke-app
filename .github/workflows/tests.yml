@@ -43,7 +43,9 @@ jobs:
       - name: Analyze
         run: |
           set +e
-          flutter analyze > analyze.log 2>&1
+          # --no-fatal-infos: замечания стиля (prefer_const и подобные) печатаем,
+          # но красным из-за них прогон не делаем. Предупреждения — fatal.
+          flutter analyze --no-fatal-infos > analyze.log 2>&1
           echo "$?" > analyze.code
           tr '\r' '\n' < analyze.log | tail -60
           exit 0

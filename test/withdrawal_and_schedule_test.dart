@@ -1,10 +1,8 @@
 // 1) «Снимаю вручную сход, а он всё равно держит в сходе» — проверяем, что
 //    сход снимается и больше не возвращается.
 // 2) Рамки времени: старт 10:00–10:30, движение 07:00–20:00 по Москве.
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:toke_app/models/models.dart';
 import 'package:toke_app/state/app_state.dart';
 
 Future<AppState> _state({Map<String, Object> prefs = const {}}) async {

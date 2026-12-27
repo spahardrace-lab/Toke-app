@@ -115,9 +115,9 @@ void main() {
     expect(nights, isNotNull);
     File('${outDir.path}/nochnye-stoyanki.pdf').writeAsBytesSync(nights!);
 
-    expect(itogi!.length, greaterThan(2000));
-    expect(matrix!.length, greaterThan(2000));
-    expect(nights!.length, greaterThan(2000));
+    expect(itogi.length, greaterThan(2000));
+    expect(matrix.length, greaterThan(2000));
+    expect(nights.length, greaterThan(2000));
 
     state.dispose();
     await tester.pumpWidget(const SizedBox());

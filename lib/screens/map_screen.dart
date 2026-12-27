@@ -340,7 +340,6 @@ class _MapScreenState extends State<MapScreen> {
       if (team == null) return;
     }
     final selectedTeam = team;
-    if (selectedTeam == null) return;
     final now = state.moscowNow;
     final day = await showDatePicker(
       context: context,

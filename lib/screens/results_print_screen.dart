@@ -10,7 +10,6 @@ import 'package:share_plus/share_plus.dart';
 
 import '../data/night_stops.dart';
 import '../config.dart';
-import '../data/night_stops.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
 

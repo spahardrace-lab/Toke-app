@@ -43,6 +43,11 @@ jobs:
       - name: Get packages
         run: flutter pub get
 
+      - name: Analyze
+        run: |
+          # Предупреждения линтера валят сборку, замечания стиля — нет.
+          flutter analyze --no-fatal-infos
+
       - name: Prepare release keystore
         env:
           KB64: ${{ secrets.TOKE_KEYSTORE_B64 }}

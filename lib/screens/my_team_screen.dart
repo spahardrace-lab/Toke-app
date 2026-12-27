@@ -110,18 +110,17 @@ class _MyTeamScreenState extends State<MyTeamScreen> {
             const SizedBox(height: 10),
 
             // ── следующий КП ──
-            if (nextCp != null)
-              Card(
-                color: Colors.amber.shade50,
-                child: ListTile(
-                  leading: const Icon(Icons.flag, color: Colors.orange),
-                  title: Text("Следующий КП: ${nextCp.id}. ${nextCp.name}",
-                      style: const TextStyle(fontWeight: FontWeight.bold)),
-                  subtitle: Text(
-                      "${nextCp.km} км от старта • до него ${(nextCp.km - km).clamp(0, 999)} км"
-                      "${nextCp.stopMin > 0 ? " • стоянка ${nextCp.stopMin} мин" : ""}"),
-                ),
+            Card(
+              color: Colors.amber.shade50,
+              child: ListTile(
+                leading: const Icon(Icons.flag, color: Colors.orange),
+                title: Text("Следующий КП: ${nextCp.id}. ${nextCp.name}",
+                    style: const TextStyle(fontWeight: FontWeight.bold)),
+                subtitle: Text(
+                    "${nextCp.km} км от старта • до него ${(nextCp.km - km).clamp(0, 999)} км"
+                    "${nextCp.stopMin > 0 ? " • стоянка ${nextCp.stopMin} мин" : ""}"),
               ),
+            ),
             const SizedBox(height: 10),
 
             // ── свои отметки ──
