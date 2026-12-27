@@ -1,6 +1,15 @@
 {
- "updated": "2026-12-26T22:23:18+00:00",
+ "updated": "2026-12-27T19:00:00+00:00",
  "builds": [
+  {
+   "version": "1.10.11+99",
+   "code": "99",
+   "name": "TOKE-1.10.11-99-release.apk",
+   "bytes": "44475594",
+   "sha256": "838834a256e54bc901d573488b2c423c9090ea055cd8e713531c4d5c68504761",
+   "url": "https://drive.usercontent.google.com/download?id=1fHkt1JWoPUCtJJ4xwaM0L4owwh8Kc0Q4&export=download&confirm=t",
+   "fileId": "1fHkt1JWoPUCtJJ4xwaM0L4owwh8Kc0Q4"
+  },
   {
    "version": "1.10.10+98",
    "code": "98",
@@ -118,14 +127,6 @@
    "bytes": "52821095",
    "sha256": "7c85e043b6821e2bc7eb486a42a32b45904afdcee7d671097a2c8be30b27d615",
    "url": "https://drive.usercontent.google.com/download?id=1-XiGuwxZBg5jM2IoUz_slln6tCO5Kei0&export=download&confirm=t"
-  },
-  {
-   "version": "1.10.9+59",
-   "code": "59",
-   "name": "TOKE-1.10.9-59-release.apk",
-   "bytes": "52638233",
-   "sha256": "ccb38f91d722b14caaac5e91d181e1d2ca02f247a199db4f8bb86e719885d7ee",
-   "url": "https://drive.usercontent.google.com/download?id=1wlwXiUHLcnsN0vlOfs91ARv-Ot5ZA1qE&export=download&confirm=t"
   }
  ]
 }
