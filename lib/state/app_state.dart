@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../config.dart';
 import '../data/toke_data.dart';
+import '../data/track_log.dart';
 import '../models/models.dart';
 import 'gps_filter.dart';
 import 'track_window.dart';
@@ -307,13 +308,29 @@ class AppState extends ChangeNotifier {
   int sentCount = 0;
   int receivedCount = 0;
 
-  Map<String, List<LatLng>> liveTracks = {};
+  /// Журналы треков: команда → точки с временем фикса. Одна линия на команду
+  /// (когда участник один) и одна на участника (когда их двое).
+  final Map<String, TrackLog> trackLogs = {};
+
+  /// Точки трека команды без времени — только для просмотра и совместимости.
+  /// Время фикса живёт в [trackLogs]; писать сюда напрямую нельзя.
+  Map<String, List<LatLng>> get liveTracks =>
+      {for (final e in trackLogs.entries) e.key: e.value.points};
 
   /// Фильтр GPS-выбросов («звёзд»): последняя принятая точка
   /// и счётчик отбраковок по ключу «teamId:memberIndex».
   final GpsTrackGuard _gpsGuard = GpsTrackGuard();
-  /// Раздельные линии обоих участников: ключ команды → номер участника → точки.
-  final Map<String, Map<int, List<LatLng>>> liveMemberTracks = {};
+  /// Раздельные линии обоих участников: команда → номер участника → журнал.
+  final Map<String, Map<int, TrackLog>> memberTrackLogs = {};
+
+  /// Те же линии без времени — для просмотра и совместимости.
+  Map<String, Map<int, List<LatLng>>> get liveMemberTracks => {
+        for (final team in memberTrackLogs.entries)
+          team.key: {
+            for (final member in team.value.entries)
+              member.key: member.value.points
+          }
+      };
   /// Команды, у которых пользователь очистил только нарисованную линию.
   final Set<String> clearedTrackDisplay = {};
 
@@ -1094,8 +1111,8 @@ class AppState extends ChangeNotifier {
       }
       return selected.value;
     }
-    final live = liveTracks[t.id];
-    if (live != null && live.isNotEmpty) return live.last;
+    final live = trackLogs[t.id];
+    if (live != null && live.isNotEmpty) return live.points.last;
     if (checkpoints.isEmpty) return const LatLng(62.0, 35.0);
     final maxP = (checkpoints.length - 1).toDouble();
     final p = t.progress.clamp(0.0, maxP);
@@ -1109,13 +1126,22 @@ class AppState extends ChangeNotifier {
   }
 
   List<List<LatLng>> teamMemberTracks(Team t) =>
-      (liveMemberTracks[t.id]?.values ?? const <List<LatLng>>[])
+      (memberTrackLogs[t.id]?.values ?? const <TrackLog>[])
           .where((line) => line.isNotEmpty)
+          .map((line) => line.points)
+          .toList();
+
+  /// Линии участников, нарезанные на куски: карта рисует их отдельными
+  /// полилиниями, поэтому паузы и прыжки не превращаются в прямые.
+  List<List<List<LatLng>>> teamMemberTrackSegments(Team t) =>
+      (memberTrackLogs[t.id]?.values ?? const <TrackLog>[])
+          .where((line) => line.isNotEmpty)
+          .map((line) => line.segments())
           .toList();
 
   List<LatLng> teamTrack(Team t) {
-    final live = liveTracks[t.id];
-    if (live != null && live.isNotEmpty) return live;
+    final live = trackLogs[t.id];
+    if (live != null && live.isNotEmpty) return live.points;
     final pts = <LatLng>[];
     final upto = t.progress.floor().clamp(0, checkpoints.length - 1);
     for (int i = 0; i <= upto; i++) {
@@ -1123,6 +1149,24 @@ class AppState extends ChangeNotifier {
     }
     pts.add(teamPosition(t));
     return pts;
+  }
+
+  /// Куски линии команды для карты (с разрывами на паузах и прыжках).
+  List<List<LatLng>> teamTrackSegments(Team t) {
+    final live = trackLogs[t.id];
+    if (live != null && live.isNotEmpty) return live.segments();
+    return [teamTrack(t)];
+  }
+
+  /// Только для тестов: положить готовую линию трека без GPS-службы.
+  @visibleForTesting
+  void setTrackForTest(String teamId, List<LatLng> points,
+      {DateTime? at}) {
+    final log = trackLogs.putIfAbsent(teamId, () => TrackLog());
+    log.clear();
+    for (final point in points) {
+      log.add(point.latitude, point.longitude, at: at);
+    }
   }
 
   /// Последний КП, подтверждённый приходом. Для схода хранится и локально,
@@ -2238,9 +2282,11 @@ class AppState extends ChangeNotifier {
     // Локально сразу показываем трек, чтобы не ждать облака
     final point = LatLng(lat, lng);
     clearedTrackDisplay.remove(teamId);
-    liveTracks.putIfAbsent(teamId, () => []).add(point);
-    liveMemberTracks.putIfAbsent(teamId, () => {})
-        .putIfAbsent(memberIndex, () => []).add(point);
+    trackLogs.putIfAbsent(teamId, () => TrackLog())
+        .add(lat, lng, at: pointAt);
+    memberTrackLogs.putIfAbsent(teamId, () => {})
+        .putIfAbsent(memberIndex, () => TrackLog())
+        .add(lat, lng, at: pointAt);
     lastMemberFix.putIfAbsent(teamId, () => {})[memberIndex] = point;
     lastMemberFixAt.putIfAbsent(teamId, () => {})[memberIndex] = pointAt;
     lastFixAt[teamId] = pointAt;
@@ -3139,7 +3185,8 @@ class AppState extends ChangeNotifier {
     } catch (e) {
       return '$e';
     }
-    liveTracks.remove(teamId);
+    trackLogs.remove(teamId);
+    memberTrackLogs.remove(teamId);
     clearedTrackDisplay.add(teamId);
     logEntries.insert(0, '$logStamp — трек команды $teamId стёрт');
     _trimLog();
@@ -3158,8 +3205,8 @@ class AppState extends ChangeNotifier {
     final now = DateTime.now();
     for (final id in ids) {
       trackVisibleFrom[id] = now;
-      liveTracks[id]?.clear();
-      liveMemberTracks[id]?.clear();
+      trackLogs[id]?.clear();
+      memberTrackLogs[id]?.clear();
       clearedTrackDisplay.add(id);
       memberMaxSpeedKmh.remove(id);
     }
@@ -3532,23 +3579,16 @@ class AppState extends ChangeNotifier {
             // не рисуем и не подгружаем — иначе старые «звёзды» возвращались
             // после каждого перезапуска приложения.
             if (!isTrackPointVisible(tid, at)) continue;
-            final list = liveTracks.putIfAbsent(tid, () => []);
-            if (list.length > 3000) list.removeRange(0, list.length - 3000);
-            // не дублируем одну и ту же точку
-            if (list.isEmpty ||
-                list.last.latitude != lat ||
-                list.last.longitude != lng) {
-              final point = LatLng(lat, lng);
-              list.add(point);
-              if (list.length > 4000) list.removeRange(0, list.length - 4000);
-              final memberLine = liveMemberTracks.putIfAbsent(tid, () => {})
-                  .putIfAbsent(member, () => []);
-              if (memberLine.isEmpty || memberLine.last.latitude != lat || memberLine.last.longitude != lng) {
-                memberLine.add(point);
-                if (memberLine.length > 4000) memberLine.removeRange(0, memberLine.length - 4000);
-              }
-              lastMemberFix.putIfAbsent(tid, () => {})[member] = point;
-            }
+            // Порядок и дубли проверяет журнал: облачные точки приходят
+            // пакетами по номеру события, и старая точка, дописанная в конец
+            // списка, раньше заставляла линию «прыгать назад».
+            final log = trackLogs.putIfAbsent(tid, () => TrackLog());
+            if (!log.add(lat, lng, at: at)) continue;
+            memberTrackLogs.putIfAbsent(tid, () => {})
+                .putIfAbsent(member, () => TrackLog())
+                .add(lat, lng, at: at);
+            lastMemberFix.putIfAbsent(tid, () => {})[member] =
+                LatLng(lat, lng);
           }
         }
       }
@@ -4007,9 +4047,10 @@ class AppState extends ChangeNotifier {
           logEntries.insert(0,
               "${ev.timeLabel} — 🆘 SOS! ${team.title}${ev.lat != null ? ' (${ev.lat!.toStringAsFixed(4)}, ${ev.lng!.toStringAsFixed(4)})' : ''}");
           _trimLog();
-          if (ev.lat != null && ev.lng != null) {
-            liveTracks.putIfAbsent(team.id, () => []).add(LatLng(ev.lat!, ev.lng!));
-          }
+          // Координаты SOS остаются в sosPos и рисуются отдельной меткой.
+          // Раньше они дописывались в линию трека — если SOS нажали из
+          // другого места (или событие пришло из облака позже), линия уходила
+          // в сторону и возвращалась: то самое закольцевание.
           break;
         case 4: // SOS СНЯТ
           sosAt.remove(team.id);
@@ -4613,7 +4654,7 @@ extension RaceAnalytics on AppState {
         }
       }
     }
-    final track = liveTracks[t.id];
+    final track = trackLogs[t.id];
     if (track != null && track.isNotEmpty) {
       final nowH = _hoursFromLabel(liveClockLabel);
       if (nowH != null) {

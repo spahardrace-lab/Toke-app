@@ -562,22 +562,47 @@ class _MapScreenState extends State<MapScreen> {
           }
           if (state.clearedTrackDisplay.contains(t.id)) continue;
           final stale = !state.hasFreshFix(t.id);
-          final memberLines = state.teamMemberTracks(t);
-          if (memberLines.isEmpty) {
-            polylines.add(Polyline(
-                points: state.teamTrack(t),
-                color: stale ? const Color(0xFF9AA9B8) : Color(t.colorValue),
-                strokeWidth: stale ? 2.5 : 4));
+          final memberSegments = state.teamMemberTrackSegments(t);
+          if (memberSegments.isEmpty) {
+            // Линия команды рисуется кусками: на паузах (телефон не давал
+            // GPS), на прыжках быстрее 15 м/с и на смене трека линия рвётся,
+            // а не тянется прямой через лес.
+            for (final segment in state.teamTrackSegments(t)) {
+              if (segment.length < 2) continue;
+              polylines.add(Polyline(
+                  points: segment,
+                  color: stale ? const Color(0xFF9AA9B8) : Color(t.colorValue),
+                  strokeWidth: stale ? 2.5 : 4));
+            }
           } else {
             // Две отдельные линии — по одной на каждый телефон/участника.
-            for (var i = 0; i < memberLines.length; i++) {
-              polylines.add(Polyline(
-                  points: memberLines[i],
-                  color: stale
-                      ? const Color(0xFF9AA9B8)
-                      : Color(t.colorValue).withOpacity(i == 0 ? 1 : .58),
-                  strokeWidth: stale ? 2.5 : (i == 0 ? 4 : 3)));
+            for (var i = 0; i < memberSegments.length; i++) {
+              for (final segment in memberSegments[i]) {
+                if (segment.length < 2) continue;
+                polylines.add(Polyline(
+                    points: segment,
+                    color: stale
+                        ? const Color(0xFF9AA9B8)
+                        : Color(t.colorValue).withOpacity(i == 0 ? 1 : .58),
+                    strokeWidth: stale ? 2.5 : (i == 0 ? 4 : 3)));
+              }
             }
+          }
+
+          // SOS — отдельная метка на своих координатах. В линию трека его
+          // больше не подмешиваем: иначе линия уходила к месту нажатия и
+          // возвращалась.
+          final sosPos = state.sosPositionFor(t.id);
+          if (sosPos != null && sosPos.length >= 2) {
+            markers.add(Marker(
+              point: LatLng(sosPos[0], sosPos[1]),
+              width: 40,
+              height: 40,
+              child: const Tooltip(
+                message: 'SOS',
+                child: Icon(Icons.sos, color: Colors.red, size: 30),
+              ),
+            ));
           }
         }
 

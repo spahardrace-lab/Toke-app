@@ -72,7 +72,7 @@ void main() {
   test('Стирание трека без связи — отказ, локальные данные целы', () async {
     final state = await _state(); // onlineOverride: false
     final team = state.teams.first;
-    state.liveTracks[team.id] = [const LatLng(61.0, 34.0)];
+    state.setTrackForTest(team.id, [const LatLng(61.0, 34.0)]);
     state.pendingQueue.add({'kind': 5, 'team_id': team.id, 'lat': 61.0});
 
     final err = await state.eraseTeamTrack(team.id);
