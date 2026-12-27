@@ -161,12 +161,25 @@ class AppConfig {
         '?id=1IouavGO70nGZS9h16sxpXkMKONVC0RzZ&export=download&confirm=t',
   ];
 
+  /// Все адреса манифеста в порядке обхода: основной, затем зеркала.
+  ///
+  /// Список собирается здесь, а не в сервисе, чтобы порядок и состав
+  /// источников были видны в одном месте. Повторы убираются: зеркала
+  /// исторически дублируют основной адрес, и опрашивать его дважды незачем.
+  static List<String> get manifestUrls {
+    final urls = <String>[];
+    for (final url in [manifestUrl, ...manifestMirrors]) {
+      if (url.isNotEmpty && !urls.contains(url)) urls.add(url);
+    }
+    return urls;
+  }
+
   /// Номер последней известной сборки — на случай, если манифест не читается
   /// вообще (нет сети, Drive закрыл доступ). Служит только для ПОДСКАЗКИ:
   /// «ваша версия старая, обновитесь из папки». Скачать по этому номеру
   /// нельзя: у файла нет проверенной контрольной суммы.
   /// Обновляется при каждом релизе.
-  static const int latestKnownCode = 83;
+  static const int latestKnownCode = 98;
 
   /// Куда идти за сборками, если скачивание не удалось.
   static const String updateFolderUrl =

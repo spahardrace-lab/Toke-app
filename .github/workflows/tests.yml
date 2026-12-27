@@ -58,6 +58,12 @@ jobs:
           tr '\r' '\n' < test.log | tail -80
           exit 0
 
+      - name: Manifest merge tests
+        run: |
+          # Манифест обновления правится и руками, и из Release: логика
+          # слияния проверяется отдельно от Flutter, без сети.
+          python3 -m unittest tools/test_manifest_merge.py -v
+
       - name: Report
         if: always()
         env:

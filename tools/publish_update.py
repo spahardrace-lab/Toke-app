@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
-"""Готовит данные для автообновления TOKE.
+"""Готовит данные для автообновления TOKE (локальная часть).
 
 Что делает:
 1. Считает размер и SHA-256 собранного APK.
 2. Печатает готовую строку для `knownBuilds` в lib/config.dart.
-3. Пишет файл манифеста `update_manifest.json` — его нужно положить по
-   ссылке из AppConfig.manifestUrl (любой прямой хостинг).
-4. При `--write-config` сам вставляет строку в config.dart (сверху списка).
+3. Обновляет файл манифеста `update_manifest.json` в корне репозитория:
+   сборка встаёт сверху, дубли по номеру заменяются, история обрезается.
+   Этот файл — снимок того, что лежит на Диске; правки в нём идут в git,
+   поэтому видно, какая сборка когда стала доступна для обновления.
+4. При `--write-config` вставляет строку в config.dart (сверху списка).
+
+Сам Диск этим скриптом не трогаем: загрузка APK и обновление файла манифеста
+на Диске — `tools/drive_publish.py` (нужны права на папку сборок).
 
 Запуск:
   python3 tools/publish_update.py dist/TOKE-1.10.9-47-release.apk \\
@@ -17,18 +22,17 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
-import re
+import sys
+from datetime import datetime, timezone
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import manifest_merge as mm  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "lib" / "config.dart"
-
-
-def digest(path: Path) -> tuple[int, str]:
-    data = path.read_bytes()
-    return len(data), hashlib.sha256(data).hexdigest()
+MANIFEST = ROOT / "update_manifest.json"
 
 
 def main() -> None:
@@ -44,7 +48,7 @@ def main() -> None:
     apk = Path(args.apk)
     if not apk.is_file():
         raise SystemExit(f"нет файла: {apk}")
-    size, sha = digest(apk)
+    size, sha = mm.digest(apk)
     name = apk.name
 
     entry = {
@@ -67,25 +71,22 @@ def main() -> None:
     print(f"      'url': '{args.url}',")
     print("    },")
 
-    manifest = ROOT / "update_manifest.json"
     existing: list[dict] = []
-    if manifest.is_file():
+    if MANIFEST.is_file():
         try:
-            loaded = json.loads(manifest.read_text(encoding="utf-8"))
-            if isinstance(loaded, dict) and isinstance(loaded.get("builds"), list):
-                existing = loaded["builds"]
-            elif isinstance(loaded, list):
-                existing = loaded
-        except json.JSONDecodeError:
+            existing = mm.parse(MANIFEST.read_text(encoding="utf-8"))
+        except ValueError:
             existing = []
-    builds = [b for b in existing if str(b.get("code")) != str(args.code)]
-    builds.append(entry)
-    builds.sort(key=lambda b: int(b.get("code", 0)), reverse=True)
-    manifest.write_text(
-        json.dumps({"builds": builds}, ensure_ascii=False, indent=2) + "\n",
+    builds = mm.merge_builds(existing, entry)
+    MANIFEST.write_text(
+        mm.to_json(builds, updated=datetime.now(timezone.utc)
+                   .replace(microsecond=0).isoformat()),
         encoding="utf-8",
     )
-    print(f"\nманифест: {manifest} (сборок: {len(builds)})")
+    print(f"\nманифест: {MANIFEST} (сборок: {len(builds)}, "
+          f"верхняя {builds[0]['version']})")
+    print("этот файл — снимок; для телефонов его нужно залить на Диск: "
+          "tools/drive_publish.py")
 
     if args.write_config:
         text = CONFIG.read_text(encoding="utf-8")

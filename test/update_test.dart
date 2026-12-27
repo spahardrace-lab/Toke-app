@@ -11,6 +11,8 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:toke_app/config.dart';
 import 'package:toke_app/state/update_service.dart';
 import 'package:toke_app/widgets/update_banner.dart';
@@ -173,6 +175,99 @@ void main() {
     final prefix = AppConfig.appVersion.split('+').first;
     expect(service.statusText,
         contains('$prefix+${AppConfig.latestKnownCode}'));
+    service.dispose();
+  });
+
+  // ── Манифест: несколько источников и честный статус ─────────────────────
+  // Жалоба: «телефон говорит, что обновлений нет, хотя они есть». Причина —
+  // один адрес манифеста: Диск отвечает 429 (или отдаёт не тот формат),
+  // проверка молчит, и человек остаётся на старой сборке.
+
+  test('Манифест читается с зеркала, если основной адрес ответил 429', () async {
+    final client = MockClient((request) async {
+      // Основной адрес — «слишком много запросов», как у Диска при частых
+      // проверках с десятков телефонов.
+      if (request.url.host == 'drive.usercontent.google.com') {
+        return http.Response('Too Many Requests', 429);
+      }
+      return http.Response(
+          jsonEncode({
+            'builds': [
+              {
+                'version': '1.10.10+99',
+                'code': '99',
+                'name': 'TOKE-1.10.10-99-release.apk',
+                'bytes': '44000000',
+                'sha256': 'b' * 64,
+                'url': AppConfig.downloadUrl('fileIdOf99'),
+                'fileId': 'fileIdOf99',
+              }
+            ],
+          }),
+          200);
+    });
+    final service = UpdateService(client: client, minInterval: Duration.zero);
+
+    final found = await service.checkForUpdate();
+
+    expect(found, isTrue, reason: 'зеркало должно спасти проверку');
+    expect(service.state, UpdateState.available);
+    expect(service.availableBuild?['code'], '99');
+    expect(service.availableBuild?['url'], contains('fileIdOf99'));
+    expect(service.lastError, isNull,
+        reason: 'ошибка основного адреса не должна оставаться в статусе');
+    expect(service.statusText, contains('99'));
+    service.dispose();
+  });
+
+  test('Ни один адрес не ответил — статус «проверить не удалось», а не «последняя версия»',
+      () async {
+    final client = MockClient((request) async => http.Response('nope', 503));
+    final service = UpdateService(client: client, minInterval: Duration.zero);
+
+    final found = await service.checkForUpdate();
+
+    expect(found, isFalse);
+    expect(service.lastError, contains('503'));
+    expect(service.statusText, contains('Проверить не удалось'));
+    expect(service.statusText, isNot(contains('Установлена последняя версия')));
+    expect(service.statusText, contains('+${AppConfig.latestKnownCode}'));
+    service.dispose();
+  });
+
+  test('После неудачной проверки удачная убирает старую ошибку из статуса',
+      () async {
+    // Сбой на трассе — обычное дело. Если ошибка останется висеть, то при
+    // следующей удачной проверке человек увидит «проверить не удалось»
+    // вместо «доступна версия 99».
+    var fail = true;
+    final client = MockClient((request) async {
+      if (fail) return http.Response('nope', 503);
+      return http.Response(
+          jsonEncode({
+            'builds': [
+              {
+                'version': '1.10.10+99',
+                'code': '99',
+                'bytes': '44000000',
+                'sha256': 'c' * 64,
+                'url': AppConfig.downloadUrl('another'),
+              }
+            ],
+          }),
+          200);
+    });
+    final service = UpdateService(client: client, minInterval: Duration.zero);
+
+    await service.checkForUpdate();
+    expect(service.lastError, isNotNull);
+
+    fail = false;
+    await service.checkForUpdate();
+
+    expect(service.availableBuild?['code'], '99');
+    expect(service.lastError, isNull);
+    expect(service.statusText, isNot(contains('Проверить не удалось')));
     service.dispose();
   });
 

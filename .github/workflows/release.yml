@@ -1,0 +1,114 @@
+name: Release
+
+# Выпуск сборки: собрать APK, проверить его и **выложить на Google Диск**
+# вместе с манифестом обновлений. Именно этот шаг делает автообновление
+# живым: телефон раз в 10 минут читает манифест с Диска и, если там есть
+# сборка новее, скачивает APK по прямой ссылке и отдаёт системному
+# установщику (см. lib/state/update_service.dart).
+#
+# Что нужно один раз добавить в Settings → Secrets and variables → Actions:
+#   GDRIVE_CLIENT_ID, GDRIVE_CLIENT_SECRET, GDRIVE_REFRESH_TOKEN
+# (как получить — README, раздел «Выпуск и публикация на Диск»).
+# Без секретов сборка всё равно соберётся и останется артефактом, но на Диск
+# не попадёт: телефоны о ней не узнают, пока APK не выложить руками.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
+      GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
+      GDRIVE_REFRESH_TOKEN: ${{ secrets.GDRIVE_REFRESH_TOKEN }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.5'
+          channel: stable
+          cache: true
+
+      - name: Get packages
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos
+
+      - name: Test
+        run: flutter test --no-pub -r compact --timeout 900s
+
+      - name: Prepare release keystore
+        env:
+          KB64: ${{ secrets.TOKE_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KB64" ]; then
+            printf '%s' "$KB64" | tr -d '\n\r ' | base64 -d > android/app/toke-release.jks
+            echo "Keystore restored from secret TOKE_KEYSTORE_B64"
+          elif [ -f android/app/toke-release.jks ]; then
+            echo "Keystore found in repo"
+          else
+            echo "::error::Secret TOKE_KEYSTORE_B64 is not set — подписать APK нечем."
+            exit 1
+          fi
+
+      - name: Build APK
+        run: flutter build apk --release --no-pub --target-platform android-arm64 --no-tree-shake-icons
+
+      - name: Name artifact
+        run: |
+          V=$(sed -n "s/.*appVersion = '\([^']*\)'.*/\1/p" lib/config.dart)
+          if [ -z "$V" ]; then
+            echo "::error::Не нашёл appVersion в lib/config.dart"
+            exit 1
+          fi
+          cp build/app/outputs/flutter-apk/app-release.apk "TOKE-${V/+/-}-release.apk"
+          echo "VERSION=$V" >> "$GITHUB_ENV"
+          ls -la TOKE-*-release.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: toke-release-apk
+          path: TOKE-*-release.apk
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Check manifest merge
+        run: python3 -m unittest tools/test_manifest_merge.py
+
+      - name: Publish to Google Drive
+        if: env.GDRIVE_REFRESH_TOKEN != ''
+        run: |
+          CODE="${VERSION#*+}"
+          python3 tools/drive_publish.py \
+            --apk "TOKE-${VERSION/+/-}-release.apk" \
+            --version "$VERSION" \
+            --code "$CODE"
+
+      - name: Publish skipped — no Drive credentials
+        if: env.GDRIVE_REFRESH_TOKEN == ''
+        run: |
+          echo "::warning::Секреты GDRIVE_* не заданы: APK собран, но на Диск не выложен."
+          echo "Телефоны не увидят обновление, пока манифест на Диске не обновлён."
+          echo "Либо добавьте секреты (README, «Выпуск и публикация на Диск»),"
+          echo "либо выложите APK и обновите манифест вручную."

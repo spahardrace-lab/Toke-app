@@ -46,7 +46,9 @@ enum UpdateState {
 ///    `ru.transonego.toke/installer`. Установку подтверждает пользователь —
 ///    Android не разрешает приложению ставить APK молча.
 class UpdateService extends ChangeNotifier {
-  UpdateService({http.Client? client}) : _client = client ?? http.Client();
+  UpdateService({http.Client? client, Duration? minInterval})
+      : _client = client ?? http.Client(),
+        _minInterval = minInterval ?? _defaultMinInterval;
 
   final http.Client _client;
 
@@ -64,8 +66,13 @@ class UpdateService extends ChangeNotifier {
   String? lastError;
 
   /// Проверку нельзя запускать чаще, чем раз в [_minInterval].
+  ///
+  /// В тестах пауза снимается (`minInterval: Duration.zero`), иначе вторая
+  /// проверка подряд просто не выполнится и проверить «после сбоя пришёл
+  /// успех» было бы нельзя.
   DateTime? _lastCheck;
-  static const Duration _minInterval = Duration(minutes: 2);
+  final Duration _minInterval;
+  static const Duration _defaultMinInterval = Duration(minutes: 2);
 
   Timer? _timer;
   bool _checking = false;
@@ -153,40 +160,54 @@ class UpdateService extends ChangeNotifier {
 
   /// Ищет сборку новее установленной: сначала в манифесте, потом встроенный
   /// список (на случай, если сети нет, а список уже обновлён).
+  ///
+  /// Манифест опрашивается по всем адресам из [AppConfig.manifestUrls]:
+  /// основной, затем зеркала. Раньше брался только первый — один ответ 429
+  /// от Диска, и проверка «молчала», хотя тот же файл открывался по другой
+  /// ссылке. Последняя причина отказа сохраняется в [lastError], чтобы экран
+  /// настроек показывал «проверить не удалось», а не «последняя версия».
   Future<Map<String, String>?> _findNewerBuild() async {
     final installed = int.tryParse(AppConfig.appVersion.split('+').last) ?? 0;
 
-    if (AppConfig.manifestUrl.isNotEmpty) {
-      List<Map<String, String>>? builds;
+    List<Map<String, String>>? builds;
+    String? failure;
+    for (final url in AppConfig.manifestUrls) {
       try {
         final response = await _client
-            .get(Uri.parse(AppConfig.manifestUrl))
+            .get(Uri.parse(url))
             .timeout(const Duration(seconds: 20));
-        if (response.statusCode == 200) {
-          final text = utf8.decode(response.bodyBytes);
-          builds = parseManifest(text);
-          if (builds == null) {
-            lastError = 'Манифест обновлений прочитан, но формат не тот';
-          } else {
-            await _cacheManifest(text);
-          }
-        } else {
-          lastError = 'Манифест недоступен: ${response.statusCode}';
+        if (response.statusCode != 200) {
+          failure = 'Манифест недоступен: ${response.statusCode}';
+          continue;
         }
+        final text = utf8.decode(response.bodyBytes);
+        final parsed = parseManifest(text);
+        if (parsed == null) {
+          failure = 'Манифест обновлений прочитан, но формат не тот';
+          continue;
+        }
+        builds = parsed;
+        await _cacheManifest(text);
+        break;
       } catch (error) {
-        lastError = 'Манифест недоступен: $error';
-      }
-      // Сети нет — берём последний прочитанный манифест с диска.
-      if (builds == null) {
-        final cached = await _readCachedManifest();
-        if (cached != null) builds = parseManifest(cached);
-      }
-      if (builds != null) {
-        // Манифест прочитан: он главнее встроенного списка.
-        return pickNewer(builds, installed);
+        failure = 'Манифест недоступен: $error';
       }
     }
-    return AppConfig.newerBuildThan(AppConfig.appVersion);
+
+    // Сети нет — берём последний прочитанный манифест с диска.
+    if (builds == null) {
+      final cached = await _readCachedManifest();
+      if (cached != null) builds = parseManifest(cached);
+    }
+    if (builds == null) {
+      if (failure != null) lastError = failure;
+      return AppConfig.newerBuildThan(AppConfig.appVersion);
+    }
+    // Манифест прочитан: он главнее встроенного списка, а старая ошибка
+    // проверки больше не актуальна — иначе «Доступна версия 1.10.10+99»
+    // выглядело бы как «Проверить не удалось».
+    lastError = null;
+    return pickNewer(builds, installed);
   }
 
   /// Самая новая сборка из списка, если она новее [installed].
