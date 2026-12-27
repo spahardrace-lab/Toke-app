@@ -3,6 +3,7 @@ import '../config.dart';
 import '../state/app_state.dart';
 import '../state/update_service.dart';
 import 'cp_editor.dart';
+import 'race_setup_screen.dart';
 import 'team_editor.dart';
 
 /// Вкладка «Связь / Настройки»: команды, КП, обмен данными с базой.
@@ -298,6 +299,77 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             fontSize: 11.5, color: Colors.blueGrey.shade700),
                       ),
                     ),
+                ],
+              ),
+            ),
+          ),
+
+          // ─────────── организатор: настройка гонки ───────────
+          Card(
+            color: state.organizerUnlocked ? Colors.teal.shade50 : null,
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [
+                    Icon(
+                        state.organizerUnlocked
+                            ? Icons.lock_open
+                            : Icons.admin_panel_settings_outlined,
+                        color: state.organizerUnlocked
+                            ? Colors.teal.shade800
+                            : Colors.blueGrey),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                          state.organizerUnlocked
+                              ? 'Организатор: доступ открыт'
+                              : 'Организатор',
+                          style: const TextStyle(fontWeight: FontWeight.bold)),
+                    ),
+                  ]),
+                  const SizedBox(height: 6),
+                  Text(
+                      'Гонка: «${state.raceTitle}»'
+                      '${state.autonomousMode ? ' · автономный режим' : ''}',
+                      style: const TextStyle(fontSize: 12.5)),
+                  const SizedBox(height: 8),
+                  Wrap(spacing: 8, runSpacing: 4, children: [
+                    if (state.organizerUnlocked) ...[
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          await Navigator.of(context).push(MaterialPageRoute(
+                              builder: (_) => RaceSetupScreen(state: state)));
+                          if (mounted) setState(() {});
+                        },
+                        icon: const Icon(Icons.tune, size: 18),
+                        label: const Text('Настройка гонки'),
+                      ),
+                      TextButton.icon(
+                        onPressed: () {
+                          state.lockOrganizer();
+                          setState(() {});
+                        },
+                        icon: const Icon(Icons.lock_outline, size: 18),
+                        label: const Text('Заблокировать'),
+                      ),
+                    ] else
+                      FilledButton.icon(
+                        onPressed: () async {
+                          await openOrganizerArea(context, state);
+                          if (mounted) setState(() {});
+                        },
+                        icon: const Icon(Icons.lock_open, size: 18),
+                        label: const Text('Войти как организатор'),
+                      ),
+                  ]),
+                  const SizedBox(height: 4),
+                  Text(
+                      'Название гонки, PIN организатора и автономный режим '
+                      '(работа без базы) — здесь.',
+                      style: TextStyle(
+                          fontSize: 11, color: Colors.blueGrey.shade700)),
                 ],
               ),
             ),

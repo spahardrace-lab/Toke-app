@@ -646,7 +646,7 @@ class _ResultsPrintScreenState extends State<ResultsPrintScreen> {
                     '${_categories[_category]} • ${teams.length} команд • '
                     'КП ${chunk.first.id}–${chunk.last.id} '
                     '(${chunkIndex + 1} из ${chunks.length}) • '
-                    '${AppConfig.raceTitle}',
+                    _st.raceTitle,
                     style: const pw.TextStyle(
                         fontSize: 7.5, color: PdfColors.grey800)),
                 pw.Text('сформировано $generated',
@@ -844,7 +844,7 @@ class _ResultsPrintScreenState extends State<ResultsPrintScreen> {
                   pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold)),
           pw.SizedBox(height: 2),
           pw.Text(
-              '${AppConfig.raceTitle} • стоянок: ${rows.length} • '
+              '${_st.raceTitle} • стоянок: ${rows.length} • '
               'команд: ${rows.map((r) => r.team).toSet().length} • $generated',
               style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey800)),
           pw.SizedBox(height: 4),
@@ -898,7 +898,7 @@ class _ResultsPrintScreenState extends State<ResultsPrintScreen> {
                 pw.Text('НОЧНЫЕ СТОЯНКИ • таблица',
                     style: pw.TextStyle(
                         fontSize: 12, fontWeight: pw.FontWeight.bold)),
-                pw.Text('${AppConfig.raceTitle} • $generated',
+                pw.Text('${_st.raceTitle} • $generated',
                     style: const pw.TextStyle(
                         fontSize: 8, color: PdfColors.grey700)),
               ],
