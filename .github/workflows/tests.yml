@@ -55,7 +55,7 @@ jobs:
           set +e
           flutter test --no-pub -r expanded --timeout 900s > test.log 2>&1
           echo "$?" > test.code
-          tr '\r' '\n' < test.log | tail -80
+          tr '\r' '\n' < test.log | tail -200
           exit 0
 
       - name: Manifest merge tests
@@ -77,8 +77,8 @@ jobs:
           tr '\r' '\n' < analyze.log 2>/dev/null \
             | grep -E '^\s*(error|warning) •' | head -20 > failures.txt
           tr '\r' '\n' < test.log 2>/dev/null \
-            | grep -E '\[E\]|Failed to load|Error: |Some tests failed|^[0-9]+:[0-9]+ ' \
-            | head -40 >> failures.txt
+            | grep -E '\[E\]|Failed to load|Error: |Some tests failed| -[0-9]+:|^[0-9]+:[0-9]+ ' \
+            | head -60 >> failures.txt
 
           {
             echo "## Tests: analyze=$A, test=$T"
@@ -86,7 +86,7 @@ jobs:
             echo '```'
             tail -20 analyze.log 2>/dev/null || true
             echo '---'
-            tail -15 test.log 2>/dev/null || true
+            tail -120 test.log 2>/dev/null || true
             echo '```'
             echo
             echo '```'

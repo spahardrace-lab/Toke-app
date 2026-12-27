@@ -14,7 +14,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:toke_app/data/track_log.dart';
-import 'package:toke_app/models/models.dart';
 import 'package:toke_app/state/app_state.dart';
 
 DateTime t0 = DateTime(2026, 12, 27, 10, 0, 0);
