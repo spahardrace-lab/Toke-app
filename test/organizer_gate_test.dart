@@ -40,13 +40,18 @@ Future<void> _finish(WidgetTester tester, AppState state) async {
   await tester.pump(const Duration(seconds: 1));
 }
 
-Future<void> _pump(WidgetTester tester, Widget screen) async {
-  tester.view.physicalSize = const Size(1080, 2220);
-  tester.view.devicePixelRatio = 3.0;
+Future<void> _pump(WidgetTester tester, Widget screen,
+    {Size size = const Size(1080, 2220), double ratio = 3.0}) async {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = ratio;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(MaterialApp(home: screen));
   await tester.pump(const Duration(milliseconds: 200));
 }
+
+/// Высокий экран для длинных настроек: ListView строит только видимые
+/// карточки, и проверка «кнопки нет» на непоказанной карточке ничего не значит.
+const Size _kTall = Size(900, 7000);
 
 void main() {
   group('Справочники (команды и КП)', () {
@@ -101,7 +106,8 @@ void main() {
       final state = _state();
       final updates = UpdateService();
       addTearDown(updates.dispose);
-      await _pump(tester, SettingsScreen(state: state, updates: updates));
+      await _pump(tester, SettingsScreen(state: state, updates: updates),
+          size: _kTall, ratio: 1.0);
 
       expect(find.text('Режим гонки и рамки времени'), findsOneWidget);
       expect(find.text('Боевой режим'), findsNothing,
@@ -117,7 +123,8 @@ void main() {
       final state = _state(unlocked: true);
       final updates = UpdateService();
       addTearDown(updates.dispose);
-      await _pump(tester, SettingsScreen(state: state, updates: updates));
+      await _pump(tester, SettingsScreen(state: state, updates: updates),
+          size: _kTall, ratio: 1.0);
 
       expect(find.text('Режим гонки и рамки времени'), findsNothing);
       expect(find.text('Боевой режим'), findsOneWidget);
