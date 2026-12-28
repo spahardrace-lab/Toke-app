@@ -14,6 +14,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:toke_app/data/track_log.dart';
+import 'package:toke_app/state/gps_filter.dart';
 import 'package:toke_app/state/app_state.dart';
 
 DateTime t0 = DateTime(2026, 12, 27, 10, 0, 0);
@@ -66,6 +67,34 @@ void main() {
     });
   });
 
+  group('GPX с телефона (без базы)', () {
+    test('точки за поездку 60 км/ч попадают в файл одним куском', () async {
+      final state = await _state();
+      final team = state.teams.first;
+      var at = t0;
+      for (var i = 0; i < 5; i++) {
+        await state.addRiderFixForTest(
+          teamId: team.id,
+          memberIndex: 0,
+          lat: 62.0 + i * 0.0015,
+          lng: 34.0,
+          at: at,
+        );
+        at = at.add(const Duration(seconds: 10));
+      }
+      final export = state.exportLocalTrackGpx(team);
+      expect(export.pointCount, 5);
+      expect(export.kilometers, closeTo(0.67, 0.05));
+      expect(export.gpx, contains('<trkseg>'));
+      expect('<trkseg>'.allMatches(export.gpx).length, 1,
+          reason: 'ход 60 км/ч не рвёт трек на куски');
+      expect(export.gpx, contains('<trkpt lat="62.0015000" lon="34.0000000">'));
+      // Файл — валидный GPX, а не обрывок.
+      expect(export.gpx, startsWith('<?xml version="1.0" encoding="UTF-8"?>'));
+      expect(export.gpx.trimRight(), endsWith('</gpx>'));
+    });
+  });
+
   group('Нарезка линии на куски', () {
     test('Пауза дольше 3 минут рвёт линию', () {
       final log = TrackLog();
@@ -80,13 +109,26 @@ void main() {
       expect(segments.last.length, 1);
     });
 
-    test('Прыжок быстрее 15 м/с рвёт линию', () {
+    test('Прыжок быстрее 45 м/с рвёт линию', () {
       final log = TrackLog();
       log.add(62.0, 34.0, at: t0);
-      // ~1,1 км за 10 секунд — это не кайт, это ошибка GPS.
+      // ~1,1 км за 10 секунд (110 м/с ≈ 400 км/ч) — это не кайт, а ошибка GPS.
       log.add(62.01, 34.0, at: t0.add(const Duration(seconds: 10)));
 
       expect(log.segments().length, 2);
+    });
+
+    test('Ход 60 км/ч остаётся одной линией (не 15 м/с, как раньше)', () {
+      final log = TrackLog();
+      log.add(62.0, 34.0, at: t0);
+      // ~167 м за 10 секунд ≈ 16,7 м/с ≈ 60 км/ч — рабочий ход кайта.
+      log.add(62.0015, 34.0, at: t0.add(const Duration(seconds: 10)));
+      final segments = log.segments();
+      expect(segments.length, 1);
+      expect(segments.single.length, 2);
+      // Порог поднят до 162 км/ч, и рывок в 60 км/ч фильтр не считает мусором.
+      expect(const GpsFilter().maxSpeedMps, kMaxTrackSpeedMps);
+      expect(kMaxTrackSpeedMps, greaterThan(16.7));
     });
 
     test('Обычное движение остаётся одной линией', () {

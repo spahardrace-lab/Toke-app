@@ -3001,11 +3001,12 @@ class AppState extends ChangeNotifier {
   Future<http.Response?> _sendWithRetry(
     Future<http.Response> Function() run, {
     int attempts = 3,
+    Duration timeout = const Duration(seconds: 20),
   }) async {
     Object? lastErr;
     for (var i = 1; i <= attempts; i++) {
       try {
-        final res = await run().timeout(const Duration(seconds: 20));
+        final res = await run().timeout(timeout);
         _syncSkewFromHeader(res.headers['date']);
         if (res.statusCode < 500) {
           if (!netOk) {
@@ -3027,8 +3028,11 @@ class AppState extends ChangeNotifier {
     return null;
   }
 
-  Future<http.Response?> _get(String url) =>
-      _sendWithRetry(() => http.get(Uri.parse(url), headers: _supabaseHeaders()));
+  Future<http.Response?> _get(String url, {Duration? timeout}) =>
+      _sendWithRetry(
+        () => http.get(Uri.parse(url), headers: _supabaseHeaders()),
+        timeout: timeout ?? const Duration(seconds: 20),
+      );
 
   Future<http.Response?> _post(String url, Map<String, dynamic> body) =>
       _sendWithRetry(() => http.post(
@@ -3380,7 +3384,10 @@ class AppState extends ChangeNotifier {
         'limit': '$pageSize',
         'offset': '$offset',
       });
-      final response = await _get(uri.toString());
+      // Выгрузка за день листает по 1000 точек: одной странице на слабой
+      // связи 20 с мало, поэтому здесь даём минуту (и всё равно 3 попытки).
+      final response = await _get(uri.toString(),
+          timeout: const Duration(seconds: 60));
       if (response == null) {
         throw StateError(networkError ?? 'Нет ответа от Supabase');
       }
@@ -3502,6 +3509,125 @@ class AppState extends ChangeNotifier {
       pointCount: pointCount,
       memberKilometers: distances,
       maxSpeedKmh: dayMaxKmh,
+    );
+  }
+
+  /// GPX из точек, которые уже записаны на ЭТОМ телефоне — без базы.
+  ///
+  /// Зачем: раньше «Экспорт GPX» у гонщика ходил в Supabase, и без связи
+  /// (а на площадке её часто нет) человек получал «Bad state: TimeoutException
+  /// after 0:00:20» и оставался без файла. Телефон при этом хранит свой трек
+  /// целиком — из него и собираем GPX. Точки идут кусками `<trkseg>` по тем же
+  /// правилам, что и линия на карте: пауза дольше 3 минут и «телепорт»
+  /// разрывают отрезок, а не тянут прямую через лес.
+  DailyTrackExport exportLocalTrackGpx(Team team) {
+    final grouped = <int, List<TrackFix>>{};
+    final memberLogs = memberTrackLogs[team.id] ?? const <int, TrackLog>{};
+    for (final entry in memberLogs.entries) {
+      if (entry.value.fixes.isNotEmpty) {
+        grouped[entry.key] = List<TrackFix>.of(entry.value.fixes);
+      }
+    }
+    if (grouped.isEmpty) {
+      final own = trackLogs[team.id];
+      if (own != null && own.fixes.isNotEmpty) {
+        grouped[0] = List<TrackFix>.of(own.fixes);
+      }
+    }
+
+    final names = team.memberNames(people);
+    final memberKm = <int, double>{};
+    var pointCount = 0;
+    var maxKmh = 0.0;
+    final total = StringBuffer()
+      ..writeln('<?xml version="1.0" encoding="UTF-8"?>')
+      ..writeln('<gpx version="1.1" creator="TOKE" '
+          'xmlns="http://www.topografix.com/GPX/1/1">');
+
+    for (final entry in grouped.entries.toList()
+      ..sort((a, b) => a.key.compareTo(b.key))) {
+      final member = entry.key;
+      final fixes = entry.value..sort((a, b) {
+          final aAt = a.at;
+          final bAt = b.at;
+          if (aAt == null || bAt == null) return 0;
+          return aAt.compareTo(bAt);
+        });
+      final memberName = member >= 0 && member < names.length
+          ? names[member]
+          : 'Участник ${member + 1}';
+      var km = 0.0;
+      var memberMax = 0.0;
+      final segments = <List<TrackFix>>[];
+      var current = <TrackFix>[fixes.first];
+      for (var i = 1; i < fixes.length; i++) {
+        final a = fixes[i - 1];
+        final b = fixes[i];
+        final aAt = a.at;
+        final bAt = b.at;
+        var split = false;
+        if (aAt != null && bAt != null) {
+          final gap = bAt.difference(aAt);
+          if (gap.isNegative || gap > const Duration(minutes: 3)) {
+            split = true;
+          } else {
+            final meters =
+                GpsFilter.metersBetween(a.lat, a.lng, b.lat, b.lng);
+            final seconds = gap.inMilliseconds / 1000.0;
+            if (seconds <= 0) {
+              split = true;
+            } else {
+              final speed = meters / seconds;
+              if (speed > kMaxTrackSpeedMps && meters >= 150) {
+                split = true;
+              } else if (seconds >= 2 && meters / seconds <= kMaxTrackSpeedMps) {
+                km += meters / 1000.0;
+                final kmh = speed * 3.6;
+                if (kmh <= AppConfig.maxPlausibleSpeedKmh && kmh > memberMax) {
+                  memberMax = kmh;
+                }
+              }
+            }
+          }
+        }
+        if (split) {
+          segments.add(current);
+          current = <TrackFix>[b];
+        } else {
+          current.add(b);
+        }
+      }
+      segments.add(current);
+
+      total.writeln('<trk><name>${_xmlEscape(memberName)}</name>'
+          '<desc>Трек с телефона: ${km.toStringAsFixed(3)} км</desc>');
+      for (final segment in segments) {
+        if (segment.isEmpty) continue;
+        total.writeln('<trkseg>');
+        for (final fix in segment) {
+          pointCount++;
+          total.write('<trkpt lat="${fix.lat.toStringAsFixed(7)}" '
+              'lon="${fix.lng.toStringAsFixed(7)}">');
+          final at = fix.at;
+          if (at != null) {
+            total.write('<time>${at.toUtc().toIso8601String()}</time>');
+          }
+          total.writeln('</trkpt>');
+        }
+        total.writeln('</trkseg>');
+      }
+      total.writeln('</trk>');
+      memberKm[member] = km;
+      if (memberMax > maxKmh) maxKmh = memberMax;
+    }
+    total.writeln('</gpx>');
+
+    return DailyTrackExport(
+      gpx: total.toString(),
+      kilometers: memberKm.values.fold<double>(0, (a, b) => a + b),
+      pointCount: pointCount,
+      memberKilometers: memberKm,
+      maxSpeedKmh: maxKmh,
     );
   }
 

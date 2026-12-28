@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
+import '../config.dart';
 import '../data/offline_tiles.dart';
 import '../state/app_state.dart';
 import '../models/models.dart';
@@ -349,6 +350,15 @@ class _MapScreenState extends State<MapScreen> {
       helpText: 'Выберите московский день для GPX',
     );
     if (day == null || !context.mounted) return;
+    // Без базы «Экспорт за день» раньше просто падал с «Bad state:
+    // TimeoutException after 0:00:20» — и человек оставался без файла.
+    // Телефон при этом хранит свой трек: выгружаем его.
+    final online = AppConfig.isOnlineEnabled && state.canUseNetwork && state.netOk;
+    if (!online) {
+      await _exportLocalTrack(context, selectedTeam,
+          reason: 'Нет связи с базой');
+      return;
+    }
     try {
       final result = await state.exportDailyTrackGpx(selectedTeam, day);
       if (!context.mounted) return;
@@ -372,11 +382,58 @@ class _MapScreenState extends State<MapScreen> {
             '${result.maxSpeedKmh > 0 ? ', макс. ${result.maxSpeedKmh.toStringAsFixed(1)} км/ч' : ''}.'),
         duration: const Duration(seconds: 5),
       ));
-    } catch (e) {
+    } on StateError {
+      // База не ответила (таймаут/обрыв) — отдаём то, что записано здесь.
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Не удалось экспортировать GPX: $e')));
+      await _exportLocalTrack(context, selectedTeam,
+          reason: 'База не ответила');
+    } catch (_) {
+      // Любая осечка базы (таймаут 20 с, обрыв, «Bad state») — не тупик:
+      // отдаём трек, записанный на телефоне.
+      if (!context.mounted) return;
+      await _exportLocalTrack(context, selectedTeam,
+          reason: 'База не ответила');
     }
+  }
+
+  /// GPX из точек на телефоне: работает без интернета и без базы.
+  Future<void> _exportLocalTrack(BuildContext context, Team team,
+      {required String reason}) async {
+    final result = state.exportLocalTrackGpx(team);
+    if (result.pointCount == 0) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('$reason. На этом телефоне точек трека нет — '
+            'включите трекер и дождитесь GPS.'),
+        duration: const Duration(seconds: 6),
+      ));
+      return;
+    }
+    final now = state.moscowNow;
+    final date = '${now.year.toString().padLeft(4, '0')}-'
+        '${now.month.toString().padLeft(2, '0')}-'
+        '${now.day.toString().padLeft(2, '0')}';
+    final safeTeam = team.title.replaceAll(RegExp(r'[^a-zA-Z0-9_-]+'), '_');
+    try {
+      await Share.shareXFiles(
+        [
+          XFile.fromData(
+              Uint8List.fromList(utf8.encode(result.gpx)),
+              mimeType: 'application/gpx+xml',
+              name: 'toke_${safeTeam}_local_$date.gpx')
+        ],
+        subject: 'GPS-трек ${team.title} с телефона',
+      );
+    } catch (_) {
+      // Поделиться не вышло (нет приложения) — не считаем это потерей трека.
+    }
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text('$reason. Трек с телефона: ${result.pointCount} точек, '
+          '${result.kilometers.toStringAsFixed(2)} км'
+          '${result.maxSpeedKmh > 0 ? ', макс. ${result.maxSpeedKmh.toStringAsFixed(1)} км/ч' : ''}.'),
+      duration: const Duration(seconds: 6),
+    ));
   }
 
   @override
@@ -565,7 +622,7 @@ class _MapScreenState extends State<MapScreen> {
           final memberSegments = state.teamMemberTrackSegments(t);
           if (memberSegments.isEmpty) {
             // Линия команды рисуется кусками: на паузах (телефон не давал
-            // GPS), на прыжках быстрее 15 м/с и на смене трека линия рвётся,
+            // GPS), на прыжках быстрее 45 м/с и на смене трека линия рвётся,
             // а не тянется прямой через лес.
             for (final segment in state.teamTrackSegments(t)) {
               if (segment.length < 2) continue;

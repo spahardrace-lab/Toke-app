@@ -37,7 +37,7 @@ class TrackLog {
   TrackLog({
     this.maxPoints = 4000,
     this.maxGap = const Duration(minutes: 3),
-    this.maxSpeedMps = 15.0,
+    this.maxSpeedMps = kMaxTrackSpeedMps,
     this.minJumpM = 150.0,
   });
 
@@ -49,7 +49,8 @@ class TrackLog {
   final Duration maxGap;
 
   /// Скорость, выше которой отрезок считается «телепортом», м/с
-  /// (15 м/с = 54 км/ч — тот же порог, что в фильтре GPS-выбросов).
+  /// (45 м/с ≈ 162 км/ч — тот же порог, что в фильтре GPS-выбросов).
+  /// Прежние 15 м/с рвали линию на нормальном ходе кайта 50+ км/ч.
   final double maxSpeedMps;
 
   /// Прыжок меньше этого метража не проверяем: у GPS шум ±30–50 м.
