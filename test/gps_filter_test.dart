@@ -5,7 +5,7 @@ import 'package:toke_app/state/gps_filter.dart';
 /// Фильтр GPS-выбросов: звёзды на треке (24.12.2026 — прыжки 440…1100 м)
 /// не должны ни писаться в базу, ни попадать в GPX-экспорт.
 void main() {
-  final f = const GpsFilter();
+  const f = GpsFilter();
   final t0 = DateTime.utc(2026, 12, 24, 10);
 
   group('GpsFilter.judge', () {
@@ -172,9 +172,10 @@ void main() {
               accuracyM: 500),
           isFalse);
       // После отказа по точности прыжок меряется от той же принятой точки.
+      // ~3,3 км за 40 с ≈ 83 м/с — вот это уже «звезда», а не кайт.
       expect(
           g.accept(key,
-              lat: 61.7900,
+              lat: 61.8100,
               lng: 34.3500,
               at: t0.add(const Duration(seconds: 40)),
               accuracyM: 10),
