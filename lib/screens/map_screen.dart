@@ -57,12 +57,14 @@ const Map<MapLayerType, TileSource> kTileSources = {
   ),
   MapLayerType.topo: TileSource(
     "Топо онлайн",
+    // Второй адрес — не «зеркало ради красоты»: OpenTopoMap на некоторых
+    // мобильных сетях не отвечает вовсе, и слой оставался серым. Пока
+    // рисуем схему OSM, а если не выйдет и она — включится офлайн-пакет.
     [
       "https://a.tile.opentopomap.org/{z}/{x}/{y}.png",
-      "https://b.tile.opentopomap.org/{z}/{x}/{y}.png",
-      "https://c.tile.opentopomap.org/{z}/{x}/{y}.png",
+      "https://a.tile.openstreetmap.org/{z}/{x}/{y}.png",
     ],
-    "© OpenTopoMap (CC-BY-SA)",
+    "© OpenTopoMap (CC-BY-SA) · © OpenStreetMap",
     maxNativeZoom: 17,
     maxZoom: 17,
   ),
@@ -122,11 +124,45 @@ class _MapScreenState extends State<MapScreen> {
   double _mapZoom = 8;
   LatLng? _lastFollowPoint;
 
+  // Онлайн-подложка без интернета: вместо серых квадратов без объяснений
+  // показываем сообщение и сами включаем офлайн-пакет.
+  int _tileErrors = 0;
+  DateTime? _lastTileErrorAt;
+  bool _offlineFallbackDone = false;
+
   LatLng? get _riderGpsPoint {
     final lat = state.riderLastLat;
     final lng = state.riderLastLng;
     if (lat == null || lng == null) return null;
     return LatLng(lat, lng);
+  }
+
+  /// Тик ошибки онлайн-тайла. Четыре подряд за 5 секунд — считаем, что
+  /// интернета нет, и переключаемся на встроенный пакет.
+  void _onOnlineTileError() {
+    final now = DateTime.now();
+    final last = _lastTileErrorAt;
+    _lastTileErrorAt = now;
+    final within5s =
+        last != null && now.difference(last) <= const Duration(seconds: 5);
+    _tileErrors = within5s ? _tileErrors + 1 : 1;
+    if (_tileErrors < 4 || _offlineFallbackDone || !mounted) return;
+    _offlineFallbackDone = true;
+    final source = kTileSources[state.mapLayer];
+    if (source == null || source.bundled) return;
+    state.setMapLayer(MapLayerType.offlineRelief);
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+      content: Text('Онлайн-слой не открылся — нет интернета. '
+          'Включён офлайн-слой «рельеф + дороги».'),
+      duration: Duration(seconds: 6),
+    ));
+  }
+
+  /// Выбор слоя из меню: ручной выбор снимает блокировку автопереключения.
+  void _selectLayer(MapLayerType layer) {
+    _tileErrors = 0;
+    _offlineFallbackDone = false;
+    state.setMapLayer(layer);
   }
 
   void _onMapReady() {
@@ -496,6 +532,8 @@ class _MapScreenState extends State<MapScreen> {
             maxZoom: tileSource.maxZoom,
             maxNativeZoom: tileSource.maxNativeZoom,
             userAgentPackageName: "ru.transonego.toke",
+            errorTileCallback: (tile, error, stackTrace) =>
+                _onOnlineTileError(),
           ));
         }
         final markers = <Marker>[];
@@ -781,7 +819,7 @@ class _MapScreenState extends State<MapScreen> {
                     child: PopupMenuButton<MapLayerType>(
                       tooltip: 'Выбрать слой карты',
                       initialValue: state.mapLayer,
-                      onSelected: state.setMapLayer,
+                      onSelected: _selectLayer,
                       itemBuilder: (_) => MapLayerType.values
                           .map((layer) => PopupMenuItem<MapLayerType>(
                                 value: layer,
