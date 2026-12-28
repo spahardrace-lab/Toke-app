@@ -14,6 +14,9 @@ concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: write # APK передаётся коммитом в рабочую ветку (см. последний шаг)
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -88,3 +91,24 @@ jobs:
           path: TOKE-*-release.apk
           if-no-files-found: error
           retention-days: 90
+
+      - name: Hand over APK in a branch
+        # Зачем: артефакт Actions из закрытых окружений не скачивается (редирект
+        # на blob.core.windows.net режется), а git — скачивается. Поэтому на пуш
+        # тега собранный APK уезжает коммитом в рабочую ветку.
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          TRANSPORT_BRANCH: arena/77e93055-toke-app
+        run: |
+          set -e
+          V=$(sed -n "s/.*appVersion = '\([^']*\)'.*/\1/p" lib/config.dart)
+          test -n "$V" || { echo "::error::Не нашёл appVersion"; exit 1; }
+          git config user.name 'TOKE release bot'
+          git config user.email 'actions@users.noreply.github.com'
+          mkdir -p dist
+          cp TOKE-*-release.apk dist/
+          sha256sum dist/TOKE-*.apk | sed 's#dist/##' | tee sha256.txt
+          git add -f dist/TOKE-*.apk sha256.txt
+          git commit -m "transport: APK ${V} для публикации на Диск"
+          git push origin "HEAD:${TRANSPORT_BRANCH}"
+          echo "APK ${V} передан коммитом в ${TRANSPORT_BRANCH}"
