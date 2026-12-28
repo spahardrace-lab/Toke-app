@@ -36,6 +36,28 @@ class DailyTrackExport {
   });
 }
 
+/// Одна строка выноски на карте: кто, как быстро и когда была точка.
+class MapFixInfo {
+  /// Фамилия участника (или подпись команды для сводки).
+  final String who;
+  /// Скорость сейчас, км/ч; null — посчитать нельзя (одна точка, пауза).
+  final double? speedKmh;
+  /// Максимум за текущие сутки, км/ч (0 — не было данных).
+  final double maxSpeedKmh;
+  /// Время последнего GPS-фикса.
+  final DateTime? at;
+  /// Сколько минут назад был фикс (null — время неизвестно).
+  final int? minutesAgo;
+
+  const MapFixInfo({
+    required this.who,
+    this.speedKmh,
+    this.maxSpeedKmh = 0,
+    this.at,
+    this.minutesAgo,
+  });
+}
+
 class StaffNotice {
   final String id;
   final String teamId;
@@ -3294,6 +3316,67 @@ class AppState extends ChangeNotifier {
   double memberMaxSpeed(String teamId, int memberIndex) {
     _ensureMaxSpeedDay();
     return memberMaxSpeedKmh[teamId]?[memberIndex] ?? 0;
+  }
+
+  /// Скорость «сейчас» по двум последним точкам трека, км/ч.
+  /// null — точек мало, время неизвестно или получился «телепорт».
+  double? fixSpeedKmh(TrackLog log, {DateTime? now}) {
+    final fixes = log.fixes;
+    if (fixes.length < 2) return null;
+    final a = fixes[fixes.length - 2];
+    final b = fixes.last;
+    final aAt = a.at;
+    final bAt = b.at;
+    if (aAt == null || bAt == null) return null;
+    final seconds = bAt.difference(aAt).inMilliseconds / 1000.0;
+    if (seconds <= 0 || seconds > 180) return null;
+    final meters = GpsFilter.metersBetween(a.lat, a.lng, b.lat, b.lng);
+    final kmh = meters / seconds * 3.6;
+    if (kmh > AppConfig.maxPlausibleSpeedKmh) return null;
+    return kmh;
+  }
+
+  /// Строки выноски на карте по каждому участнику команды: фамилия,
+  /// скорость сейчас, максимум за сутки и когда была последняя точка.
+  List<MapFixInfo> teamMemberFixes(Team team, {DateTime? now}) {
+    final clock = now ?? DateTime.now();
+    final logs = memberTrackLogs[team.id] ?? const <int, TrackLog>{};
+    final infos = <MapFixInfo>[];
+    for (final entry in logs.entries) {
+      final log = entry.value;
+      if (log.fixes.isEmpty) continue;
+      final at = log.fixes.last.at;
+      infos.add(MapFixInfo(
+        who: team.memberSurname(people, entry.key),
+        speedKmh: fixSpeedKmh(log, now: clock),
+        maxSpeedKmh: memberMaxSpeed(team.id, entry.key),
+        at: at,
+        minutesAgo: at == null ? null : clock.difference(at).inMinutes,
+      ));
+    }
+    infos.sort((a, b) => a.who.compareTo(b.who));
+    return infos;
+  }
+
+  /// Скорость команды «сейчас» — по самому свежему телефону в составе.
+  /// Если треков участников нет, считается по общей линии команды.
+  double? teamSpeedNow(Team team) {
+    final infos = teamMemberFixes(team);
+    double? best;
+    int? bestAge;
+    for (final info in infos) {
+      final speed = info.speedKmh;
+      if (speed == null) continue;
+      final age = info.minutesAgo;
+      if (best == null || (age != null && (bestAge == null || age < bestAge))) {
+        best = speed;
+        bestAge = age;
+      }
+    }
+    if (best != null) return best;
+    final own = trackLogs[team.id];
+    if (own == null) return null;
+    return fixSpeedKmh(own);
   }
 
   Future<void> _persistTrackWindow() async {
