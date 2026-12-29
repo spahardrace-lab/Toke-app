@@ -9,3 +9,8 @@ android/app/.gradle/
 *.aab
 .flutter-plugins
 .flutter-plugins-dependencies
+
+# Артель (artel/): локальная база, ключи и демо-прогоны
+artel/data/
+artel/.env
+artel-demo/

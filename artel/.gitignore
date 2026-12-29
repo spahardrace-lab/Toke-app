@@ -1,0 +1,4 @@
+data/
+.env
+artel-demo/
+*.log

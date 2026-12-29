@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Артель — ИИ-исполнитель задач</title>
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230c0e12'/><path d='M8 22 16 8l8 14' stroke='%23e0b252' stroke-width='3' fill='none' stroke-linecap='round'/></svg>" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><b>АРТЕЛЬ</b><span>исполнитель, а не собеседник</span></div>
+    <div class="topchips" id="topchips"></div>
+    <div class="topstat" id="topstat"></div>
+    <button class="btn small" id="btnSettings">Настройки</button>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="sidebar-head">
+        <button class="btn primary" id="btnNew">+ Новая задача</button>
+        <div class="filters" id="filters">
+          <button data-f="all" class="on">Все</button>
+          <button data-f="live">В работе</button>
+          <button data-f="done">Готовые</button>
+        </div>
+      </div>
+      <div class="tasklist" id="tasklist"></div>
+    </aside>
+
+    <section class="work">
+      <!-- постановка задачи -->
+      <div class="screen" id="screenNew">
+        <div class="newtask">
+          <h1>Что нужно сделать</h1>
+          <p class="lead">
+            Опишите результат, а не шаги. Агент сам разложит работу на план, будет править файлы,
+            запускать команды и проверять результат — в фоне, без переписки.
+          </p>
+
+          <div id="keyBanner"></div>
+
+          <div class="field">
+            <label for="goal">Задача</label>
+            <textarea id="goal" placeholder="Например: в проекте /home/user/app добавь экспорт отчёта в Excel, прогони тесты и покажи, что все проходят."></textarea>
+          </div>
+
+          <div class="grid2">
+            <div class="field">
+              <label for="wsSelect">Рабочая папка</label>
+              <select id="wsSelect"></select>
+              <input type="text" id="wsCustom" class="hidden" placeholder="/полный/путь/к/папке" />
+            </div>
+            <div class="field">
+              <label for="modelInput">Модель (OpenRouter)</label>
+              <input type="text" id="modelInput" list="modelList" placeholder="google/gemini-2.5-flash" />
+              <datalist id="modelList"></datalist>
+              <div class="hint" id="modelHint">живой список подтянется сам</div>
+            </div>
+          </div>
+
+          <div class="grid3">
+            <div class="field">
+              <label for="maxSteps">Лимит шагов</label>
+              <input type="number" id="maxSteps" min="5" max="5000" step="10" />
+            </div>
+            <div class="field">
+              <label for="maxCost">Лимит, $ (0 — без)</label>
+              <input type="number" id="maxCost" min="0" step="0.5" />
+            </div>
+            <div class="field">
+              <label for="autonomy">Режим</label>
+              <select id="autonomy">
+                <option value="full">Полная автономия</option>
+                <option value="approve">Спрашивать перед командами</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="formfoot">
+            <button class="btn primary" id="btnStart">Запустить</button>
+            <span class="hint">⌘/Ctrl + Enter — запуск. Задача пойдёт в фоне: можно закрыть вкладку.</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- задача -->
+      <div class="screen hidden" id="screenTask">
+        <div class="taskview">
+          <div class="taskhead">
+            <div style="min-width:0">
+              <div class="title" id="taskTitle">—</div>
+              <div class="meta" id="taskMeta"></div>
+            </div>
+            <div class="actions" id="taskActions"></div>
+          </div>
+          <div class="plan" id="taskPlan"></div>
+          <div class="timeline" id="timeline"></div>
+          <form class="composer" id="composer">
+            <textarea id="sayInput" rows="2" placeholder="Уточнение на ходу: агент увидит его на следующем шаге"></textarea>
+            <button class="btn" type="submit" id="btnSay">Отправить</button>
+          </form>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <dialog id="dlgSettings">
+    <form method="dialog" id="settingsForm">
+      <div class="dialog-head">
+        <h2>Настройки</h2>
+        <button class="btn small ghost" value="cancel">Закрыть</button>
+      </div>
+      <div class="dialog-body">
+        <div class="field">
+          <label for="setKey">Ключ OpenRouter</label>
+          <input type="password" id="setKey" placeholder="sk-or-v1-…" autocomplete="off" />
+          <div class="hint" id="setKeyHint"></div>
+        </div>
+        <div class="grid2">
+          <div class="field">
+            <label for="setModel">Модель по умолчанию</label>
+            <input type="text" id="setModel" list="modelList" />
+          </div>
+          <div class="field">
+            <label for="setParallel">Задач параллельно</label>
+            <input type="number" id="setParallel" min="1" max="8" />
+          </div>
+        </div>
+        <div class="field">
+          <label for="setWorkspaces">Разрешённые папки (по одной в строке)</label>
+          <textarea id="setWorkspaces" rows="4" spellcheck="false"></textarea>
+          <div class="hint">Агент физически не может выйти за эти корни. Добавляйте только то, что готовы дать ему в работу.</div>
+        </div>
+        <div class="field">
+          <label for="setReasoning">Рассуждения модели</label>
+          <select id="setReasoning">
+            <option value="auto">По умолчанию модели</option>
+            <option value="low">Низкие (быстрее, дешевле)</option>
+            <option value="medium">Средние</option>
+            <option value="high">Высокие (для сложных задач)</option>
+            <option value="off">Выключить</option>
+          </select>
+        </div>
+      </div>
+      <div class="dialog-foot">
+        <button class="btn" value="cancel">Отмена</button>
+        <button class="btn primary" type="button" id="btnSaveSettings">Сохранить</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
