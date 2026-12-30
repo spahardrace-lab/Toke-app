@@ -85,6 +85,43 @@ void main() {
       expect(teamSpeed!, greaterThan(30));
     });
 
+    test('отдельная метка — только когда телефонов два и больше', () async {
+      final state = await _state();
+      final team = state.teams.first;
+      var at = t0;
+      for (var i = 0; i < 3; i++) {
+        await state.addRiderFixForTest(
+            teamId: team.id,
+            memberIndex: 0,
+            lat: 62.0 + i * 0.0015,
+            lng: 34.0,
+            at: at);
+        at = at.add(const Duration(seconds: 10));
+      }
+      expect(state.teamMemberMarkers(team), isEmpty,
+          reason: 'один телефон — метка легла бы на значок команды');
+
+      // Второй телефон в 1,5 км от первого — у него своя метка.
+      for (var i = 0; i < 3; i++) {
+        await state.addRiderFixForTest(
+            teamId: team.id,
+            memberIndex: 1,
+            lat: 62.0 + i * 0.0015,
+            lng: 34.02,
+            at: at.add(Duration(seconds: 10 * i)));
+      }
+      final markers = state.teamMemberMarkers(team);
+      expect(markers.length, 2);
+      expect(markers.first.position, isNotNull);
+      expect(markers.map((m) => m.memberIndex).toSet(), {0, 1});
+      final second = state.memberFixInfo(team, 1);
+      expect(second, isNotNull);
+      expect(second!.position!.longitude, closeTo(34.02, 1e-6));
+      expect(second.who, isNotEmpty);
+      expect(state.memberFixInfo(team, 7), isNull,
+          reason: 'нет такого телефона — нет выноски');
+    });
+
     test('без точек выноска пустая, скорость команды неизвестна', () async {
       final state = await _state();
       final team = state.teams.first;

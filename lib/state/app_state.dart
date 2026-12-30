@@ -40,6 +40,8 @@ class DailyTrackExport {
 class MapFixInfo {
   /// Фамилия участника (или подпись команды для сводки).
   final String who;
+  /// Номер участника в составе (0 — первый телефон). Для команды в целом 0.
+  final int memberIndex;
   /// Скорость сейчас, км/ч; null — посчитать нельзя (одна точка, пауза).
   final double? speedKmh;
   /// Максимум за текущие сутки, км/ч (0 — не было данных).
@@ -48,14 +50,21 @@ class MapFixInfo {
   final DateTime? at;
   /// Сколько минут назад был фикс (null — время неизвестно).
   final int? minutesAgo;
+  /// Последняя точка этого телефона — по ней рисуем отдельную метку.
+  final LatLng? position;
 
   const MapFixInfo({
     required this.who,
+    this.memberIndex = 0,
     this.speedKmh,
     this.maxSpeedKmh = 0,
     this.at,
     this.minutesAgo,
+    this.position,
   });
+
+  /// Точка не двигалась дольше 5 минут — та же отсечка, что у значка команды.
+  bool get stale => (minutesAgo ?? 999) >= 5;
 }
 
 class StaffNotice {
@@ -3346,15 +3355,38 @@ class AppState extends ChangeNotifier {
       final log = entry.value;
       if (log.fixes.isEmpty) continue;
       final at = log.fixes.last.at;
+      final last = log.fixes.last;
       infos.add(MapFixInfo(
         who: team.memberSurname(people, entry.key),
+        memberIndex: entry.key,
         speedKmh: fixSpeedKmh(log, now: clock),
         maxSpeedKmh: memberMaxSpeed(team.id, entry.key),
         at: at,
         minutesAgo: at == null ? null : clock.difference(at).inMinutes,
+        position: LatLng(last.lat, last.lng),
       ));
     }
     infos.sort((a, b) => a.who.compareTo(b.who));
+    return infos;
+  }
+
+  /// Данные выноски по одному участнику (null — у него нет точек трека).
+  MapFixInfo? memberFixInfo(Team team, int memberIndex, {DateTime? now}) {
+    for (final info in teamMemberFixes(team, now: now)) {
+      if (info.memberIndex == memberIndex) return info;
+    }
+    return null;
+  }
+
+  /// Участники команды, у которых есть своя точка и свой телефон.
+  /// Карта рисует по ним отдельные метки с фамилией.
+  List<MapFixInfo> teamMemberMarkers(Team team, {DateTime? now}) {
+    final infos = teamMemberFixes(team, now: now)
+        .where((info) => info.position != null)
+        .toList();
+    // Один телефон в команде — отдельная метка не нужна: она ляжет ровно
+    // на значок команды и будет только мешать.
+    if (infos.length < 2) return const <MapFixInfo>[];
     return infos;
   }
 

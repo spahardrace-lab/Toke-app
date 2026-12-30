@@ -127,6 +127,10 @@ class _MapScreenState extends State<MapScreen> {
   /// Команда, по которой открыта выноска на карте (null — выноски нет).
   String? _calloutTeamId;
 
+  /// Выноска по отдельному участнику: команда + номер телефона в составе.
+  String? _calloutMemberTeamId;
+  int? _calloutMemberIndex;
+
   // Онлайн-подложка без интернета: вместо серых квадратов без объяснений
   // показываем сообщение и сами включаем офлайн-пакет.
   int _tileErrors = 0;
@@ -239,6 +243,16 @@ class _MapScreenState extends State<MapScreen> {
   Iterable<Team> _visibleTeams(AppState s) => s.role == AppRole.rider
       ? s.teams.where((t) => t.id == s.myTeamId)
       : s.teams;
+
+  /// Данные выбранного участника (null — выноски нет или точек уже нет).
+  MapFixInfo? _findMemberFix(AppState s) {
+    final teamId = _calloutMemberTeamId;
+    final index = _calloutMemberIndex;
+    if (teamId == null || index == null) return null;
+    final team = _findTeam(teamId);
+    if (team == null) return null;
+    return s.memberFixInfo(team, index);
+  }
 
   /// Команда по id (null, если такой уже нет — например, её удалили).
   Team? _findTeam(String? id) {
@@ -624,6 +638,8 @@ class _MapScreenState extends State<MapScreen> {
               // Нажатие на метку раскрывает короткую выноску с фамилиями,
               // командой и скоростью. Карточка команды — уже из выноски.
               onTap: () => setState(() {
+                _calloutMemberTeamId = null;
+                _calloutMemberIndex = null;
                 _calloutTeamId = _calloutTeamId == t.id ? null : t.id;
               }),
               child: Column(
@@ -658,6 +674,94 @@ class _MapScreenState extends State<MapScreen> {
               ),
             ),
           ));
+        }
+
+        // Отдельные метки участников: у команды два телефона в разных
+        // местах — видно, кто где. Подпись — фамилия, цвет — цвет команды.
+        final memberFix = _findMemberFix(state);
+        for (final t in _visibleTeams(state)) {
+          if (state.selectedTeamIds.isNotEmpty &&
+              !state.selectedTeamIds.contains(t.id)) {
+            continue;
+          }
+          for (final info in state.teamMemberMarkers(t)) {
+            final pos = info.position;
+            if (pos == null) continue;
+            final selected = _calloutMemberTeamId == t.id &&
+                _calloutMemberIndex == info.memberIndex;
+            markers.add(Marker(
+              point: pos,
+              width: 84,
+              height: 26,
+              child: GestureDetector(
+                onTap: () => setState(() {
+                  final same = _calloutMemberTeamId == t.id &&
+                      _calloutMemberIndex == info.memberIndex;
+                  _calloutTeamId = null;
+                  _calloutMemberTeamId = same ? null : t.id;
+                  _calloutMemberIndex = same ? null : info.memberIndex;
+                }),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: info.stale
+                        ? const Color(0xFFEDF1F5)
+                        : Colors.white.withOpacity(0.96),
+                    borderRadius: BorderRadius.circular(9),
+                    border: Border.all(
+                        color: Color(t.colorValue)
+                            .withOpacity(selected ? 1 : 0.55),
+                        width: selected ? 2 : 1),
+                  ),
+                  child: Text(
+                    info.who,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w700,
+                        color: info.stale
+                            ? const Color(0xFF5B7288)
+                            : const Color(0xFF12222F)),
+                  ),
+                ),
+              ),
+            ));
+          }
+        }
+
+        // Выноска по участнику: та же карточка, но про одного человека.
+        if (memberFix != null && _calloutMemberTeamId != null) {
+          final team = _findTeam(_calloutMemberTeamId);
+          final pos = memberFix.position;
+          if (team != null && pos != null) {
+            markers.add(Marker(
+              point: pos,
+              width: 236,
+              height: 132,
+              alignment: Alignment.topCenter,
+              child: _MemberCallout(
+                info: memberFix,
+                team: team,
+                onClose: () => setState(() {
+                  _calloutMemberTeamId = null;
+                  _calloutMemberIndex = null;
+                }),
+                onOpenCard: state.canEdit
+                    ? () {
+                        final id = team.id;
+                        setState(() {
+                          _calloutMemberTeamId = null;
+                          _calloutMemberIndex = null;
+                        });
+                        showTeamSheet(context, state, id);
+                      }
+                    : null,
+              ),
+            ));
+          }
         }
 
         // Выноска «кто · команда · скорость» по нажатой метке. Живёт в
@@ -810,8 +914,13 @@ class _MapScreenState extends State<MapScreen> {
                       onMapReady: _onMapReady,
                       onPositionChanged: _onPositionChanged,
                       onTap: (tapPosition, point) {
-                        if (_calloutTeamId != null) {
-                          setState(() => _calloutTeamId = null);
+                        if (_calloutTeamId != null ||
+                            _calloutMemberTeamId != null) {
+                          setState(() {
+                            _calloutTeamId = null;
+                            _calloutMemberTeamId = null;
+                            _calloutMemberIndex = null;
+                          });
                         }
                       },
                     ),
@@ -1037,6 +1146,122 @@ class _TeamCallout extends StatelessWidget {
                       style: const TextStyle(
                           fontSize: 10, color: Color(0xFF5B7288)),
                     ),
+                  ),
+                if (onOpenCard != null)
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: SizedBox(
+                      height: 26,
+                      child: TextButton(
+                        onPressed: onOpenCard,
+                        style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 6)),
+                        child: const Text('Карточка',
+                            style: TextStyle(fontSize: 11)),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        const Icon(Icons.arrow_drop_down, size: 22, color: Colors.white),
+      ],
+    );
+  }
+}
+
+/// Выноска по одному участнику: фамилия, команда и его собственная скорость.
+///
+/// Зачем отдельно от выноски команды: у команды бывает два телефона, и они
+/// могут стоять в разных местах трассы. Метка с фамилией показывает, кто где,
+/// а тап по ней — скорость именно этого человека.
+class _MemberCallout extends StatelessWidget {
+  final MapFixInfo info;
+  final Team team;
+  final VoidCallback onClose;
+  final VoidCallback? onOpenCard;
+
+  const _MemberCallout({
+    required this.info,
+    required this.team,
+    required this.onClose,
+    required this.onOpenCard,
+  });
+
+  String _kmh(double? value) =>
+      value == null ? '—' : '${value.toStringAsFixed(0)} км/ч';
+
+  @override
+  Widget build(BuildContext context) {
+    final age = info.minutesAgo == null
+        ? 'время точки неизвестно'
+        : info.stale
+            ? '${info.minutesAgo} мин назад — точка старая'
+            : '${info.minutesAgo} мин назад';
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.end,
+      children: [
+        Material(
+          elevation: 6,
+          borderRadius: BorderRadius.circular(10),
+          color: Colors.white,
+          child: Container(
+            width: 226,
+            padding: const EdgeInsets.fromLTRB(10, 8, 6, 8),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 9,
+                      height: 9,
+                      decoration: BoxDecoration(
+                          color: Color(team.colorValue),
+                          shape: BoxShape.circle),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        '${info.who} · ${team.title}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: 12, fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                    InkWell(
+                      onTap: onClose,
+                      child: const Padding(
+                        padding: EdgeInsets.all(2),
+                        child: Icon(Icons.close, size: 15),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'Сейчас: ${_kmh(info.speedKmh)}',
+                  style: const TextStyle(
+                      fontSize: 11, fontWeight: FontWeight.w700),
+                ),
+                Text(
+                  age,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      fontSize: 10.5,
+                      color: info.stale
+                          ? Colors.red.shade700
+                          : const Color(0xFF5B7288)),
+                ),
+                if (info.maxSpeedKmh > 0)
+                  Text(
+                    'Максимум за сутки: ${info.maxSpeedKmh.toStringAsFixed(0)} км/ч',
+                    style: const TextStyle(
+                        fontSize: 10, color: Color(0xFF5B7288)),
                   ),
                 if (onOpenCard != null)
                   Align(
