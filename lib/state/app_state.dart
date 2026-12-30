@@ -11,7 +11,9 @@ import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../config.dart';
+import '../data/race_profile.dart';
 import '../data/toke_data.dart';
+import '../data/track_log.dart';
 import '../models/models.dart';
 import 'gps_filter.dart';
 import 'track_window.dart';
@@ -32,6 +34,37 @@ class DailyTrackExport {
     required this.memberKilometers,
     this.maxSpeedKmh = 0,
   });
+}
+
+/// Одна строка выноски на карте: кто, как быстро и когда была точка.
+class MapFixInfo {
+  /// Фамилия участника (или подпись команды для сводки).
+  final String who;
+  /// Номер участника в составе (0 — первый телефон). Для команды в целом 0.
+  final int memberIndex;
+  /// Скорость сейчас, км/ч; null — посчитать нельзя (одна точка, пауза).
+  final double? speedKmh;
+  /// Максимум за текущие сутки, км/ч (0 — не было данных).
+  final double maxSpeedKmh;
+  /// Время последнего GPS-фикса.
+  final DateTime? at;
+  /// Сколько минут назад был фикс (null — время неизвестно).
+  final int? minutesAgo;
+  /// Последняя точка этого телефона — по ней рисуем отдельную метку.
+  final LatLng? position;
+
+  const MapFixInfo({
+    required this.who,
+    this.memberIndex = 0,
+    this.speedKmh,
+    this.maxSpeedKmh = 0,
+    this.at,
+    this.minutesAgo,
+    this.position,
+  });
+
+  /// Точка не двигалась дольше 5 минут — та же отсечка, что у значка команды.
+  bool get stale => (minutesAgo ?? 999) >= 5;
 }
 
 class StaffNotice {
@@ -298,6 +331,18 @@ class AppState extends ChangeNotifier {
   /// Номер Волонтёра/Судьи — подпись каждой отметки (кто записал).
   String stewardName = '';
 
+  /// Настройки мероприятия: название гонки и PIN организатора.
+  RaceProfile raceProfile = const RaceProfile();
+
+  /// Разблокирован ли вход организатора в этой сессии (PIN введён верно).
+  bool organizerUnlocked = false;
+
+  /// Название гонки для печати и шапок.
+  String get raceTitle => raceProfile.safeTitle;
+
+  /// Можно ли ходить в сеть: рабочий режим и разрешение сети.
+  bool get canUseNetwork => onlineOverride;
+
   /// Последняя запись судьи — для сообщения «Записано …» и отмены.
   String? lastRecordInfo;
 
@@ -307,13 +352,29 @@ class AppState extends ChangeNotifier {
   int sentCount = 0;
   int receivedCount = 0;
 
-  Map<String, List<LatLng>> liveTracks = {};
+  /// Журналы треков: команда → точки с временем фикса. Одна линия на команду
+  /// (когда участник один) и одна на участника (когда их двое).
+  final Map<String, TrackLog> trackLogs = {};
+
+  /// Точки трека команды без времени — только для просмотра и совместимости.
+  /// Время фикса живёт в [trackLogs]; писать сюда напрямую нельзя.
+  Map<String, List<LatLng>> get liveTracks =>
+      {for (final e in trackLogs.entries) e.key: e.value.points};
 
   /// Фильтр GPS-выбросов («звёзд»): последняя принятая точка
   /// и счётчик отбраковок по ключу «teamId:memberIndex».
   final GpsTrackGuard _gpsGuard = GpsTrackGuard();
-  /// Раздельные линии обоих участников: ключ команды → номер участника → точки.
-  final Map<String, Map<int, List<LatLng>>> liveMemberTracks = {};
+  /// Раздельные линии обоих участников: команда → номер участника → журнал.
+  final Map<String, Map<int, TrackLog>> memberTrackLogs = {};
+
+  /// Те же линии без времени — для просмотра и совместимости.
+  Map<String, Map<int, List<LatLng>>> get liveMemberTracks => {
+        for (final team in memberTrackLogs.entries)
+          team.key: {
+            for (final member in team.value.entries)
+              member.key: member.value.points
+          }
+      };
   /// Команды, у которых пользователь очистил только нарисованную линию.
   final Set<String> clearedTrackDisplay = {};
 
@@ -418,18 +479,24 @@ class AppState extends ChangeNotifier {
     _raceWindowTimer = Timer.periodic(const Duration(seconds: 15), (_) {
       _checkStartWindow();
     });
-    if (AppConfig.isOnlineEnabled && this.onlineOverride) {
-      pullFromCloud();
-      // 60 секунд — компромисс: свежесть треков и трафик.
-      // Меняется здесь одной цифрой.
-      _liveTimer = Timer.periodic(
-          const Duration(seconds: AppConfig.pollSeconds),
-          (_) => pullFromCloud());
-      // офлайн-очередь пробуем досылать чаще, чем опрашиваем базу
-      _queueTimer = Timer.periodic(const Duration(seconds: 20), (_) {
-        if (pendingQueue.isNotEmpty) syncPending();
-      });
-    }
+    // Сеть поднимается после чтения настроек (см. _loadLocal), чтобы первый
+    // опрос базы шёл уже с готовыми справочниками.
+  }
+
+  /// Запуск работы с базой: первый опрос, таймеры опроса и досылки очереди.
+  void _startCloud() {
+    if (!AppConfig.isOnlineEnabled || !canUseNetwork) return;
+    if (_liveTimer != null) return; // уже запущено
+    pullFromCloud();
+    // 60 секунд — компромисс: свежесть треков и трафик.
+    // Меняется здесь одной цифрой.
+    _liveTimer = Timer.periodic(
+        const Duration(seconds: AppConfig.pollSeconds),
+        (_) => pullFromCloud());
+    // офлайн-очередь пробуем досылать чаще, чем опрашиваем базу
+    _queueTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+      if (pendingQueue.isNotEmpty) syncPending();
+    });
   }
 
   // ───────────────────────── локальное хранилище ─────────────────────────
@@ -635,6 +702,11 @@ class AppState extends ChangeNotifier {
       final mode = prefs.getString('toke_mode_v3');
       liveMode = mode != 'demo';
       stewardName = prefs.getString('toke_steward') ?? '';
+      final rawProfile = prefs.getString('toke_race_profile');
+      if (rawProfile != null) {
+        raceProfile =
+            (RaceProfile.parse(rawProfile) ?? const RaceProfile()).normalized();
+      }
       if (logEntries.isEmpty) {
         logEntries = [
           "Готово к работе. Журнал пока пуст — здесь будут приходы, уходы и SOS.",
@@ -651,7 +723,8 @@ class AppState extends ChangeNotifier {
       notifyListeners();
     }
     try {
-      if (AppConfig.isOnlineEnabled && onlineOverride &&
+      if (canUseNetwork) _startCloud();
+      if (AppConfig.isOnlineEnabled && canUseNetwork &&
           pendingQueue.isNotEmpty) syncPending();
       _checkStartWindow();
     } catch (_) {}
@@ -1094,8 +1167,8 @@ class AppState extends ChangeNotifier {
       }
       return selected.value;
     }
-    final live = liveTracks[t.id];
-    if (live != null && live.isNotEmpty) return live.last;
+    final live = trackLogs[t.id];
+    if (live != null && live.isNotEmpty) return live.points.last;
     if (checkpoints.isEmpty) return const LatLng(62.0, 35.0);
     final maxP = (checkpoints.length - 1).toDouble();
     final p = t.progress.clamp(0.0, maxP);
@@ -1109,13 +1182,22 @@ class AppState extends ChangeNotifier {
   }
 
   List<List<LatLng>> teamMemberTracks(Team t) =>
-      (liveMemberTracks[t.id]?.values ?? const <List<LatLng>>[])
+      (memberTrackLogs[t.id]?.values ?? const <TrackLog>[])
           .where((line) => line.isNotEmpty)
+          .map((line) => line.points)
+          .toList();
+
+  /// Линии участников, нарезанные на куски: карта рисует их отдельными
+  /// полилиниями, поэтому паузы и прыжки не превращаются в прямые.
+  List<List<List<LatLng>>> teamMemberTrackSegments(Team t) =>
+      (memberTrackLogs[t.id]?.values ?? const <TrackLog>[])
+          .where((line) => line.isNotEmpty)
+          .map((line) => line.segments())
           .toList();
 
   List<LatLng> teamTrack(Team t) {
-    final live = liveTracks[t.id];
-    if (live != null && live.isNotEmpty) return live;
+    final live = trackLogs[t.id];
+    if (live != null && live.isNotEmpty) return live.points;
     final pts = <LatLng>[];
     final upto = t.progress.floor().clamp(0, checkpoints.length - 1);
     for (int i = 0; i <= upto; i++) {
@@ -1123,6 +1205,24 @@ class AppState extends ChangeNotifier {
     }
     pts.add(teamPosition(t));
     return pts;
+  }
+
+  /// Куски линии команды для карты (с разрывами на паузах и прыжках).
+  List<List<LatLng>> teamTrackSegments(Team t) {
+    final live = trackLogs[t.id];
+    if (live != null && live.isNotEmpty) return live.segments();
+    return [teamTrack(t)];
+  }
+
+  /// Только для тестов: положить готовую линию трека без GPS-службы.
+  @visibleForTesting
+  void setTrackForTest(String teamId, List<LatLng> points,
+      {DateTime? at}) {
+    final log = trackLogs.putIfAbsent(teamId, () => TrackLog());
+    log.clear();
+    for (final point in points) {
+      log.add(point.latitude, point.longitude, at: at);
+    }
   }
 
   /// Последний КП, подтверждённый приходом. Для схода хранится и локально,
@@ -2238,9 +2338,11 @@ class AppState extends ChangeNotifier {
     // Локально сразу показываем трек, чтобы не ждать облака
     final point = LatLng(lat, lng);
     clearedTrackDisplay.remove(teamId);
-    liveTracks.putIfAbsent(teamId, () => []).add(point);
-    liveMemberTracks.putIfAbsent(teamId, () => {})
-        .putIfAbsent(memberIndex, () => []).add(point);
+    trackLogs.putIfAbsent(teamId, () => TrackLog())
+        .add(lat, lng, at: pointAt);
+    memberTrackLogs.putIfAbsent(teamId, () => {})
+        .putIfAbsent(memberIndex, () => TrackLog())
+        .add(lat, lng, at: pointAt);
     lastMemberFix.putIfAbsent(teamId, () => {})[memberIndex] = point;
     lastMemberFixAt.putIfAbsent(teamId, () => {})[memberIndex] = pointAt;
     lastFixAt[teamId] = pointAt;
@@ -2930,11 +3032,12 @@ class AppState extends ChangeNotifier {
   Future<http.Response?> _sendWithRetry(
     Future<http.Response> Function() run, {
     int attempts = 3,
+    Duration timeout = const Duration(seconds: 20),
   }) async {
     Object? lastErr;
     for (var i = 1; i <= attempts; i++) {
       try {
-        final res = await run().timeout(const Duration(seconds: 20));
+        final res = await run().timeout(timeout);
         _syncSkewFromHeader(res.headers['date']);
         if (res.statusCode < 500) {
           if (!netOk) {
@@ -2956,8 +3059,11 @@ class AppState extends ChangeNotifier {
     return null;
   }
 
-  Future<http.Response?> _get(String url) =>
-      _sendWithRetry(() => http.get(Uri.parse(url), headers: _supabaseHeaders()));
+  Future<http.Response?> _get(String url, {Duration? timeout}) =>
+      _sendWithRetry(
+        () => http.get(Uri.parse(url), headers: _supabaseHeaders()),
+        timeout: timeout ?? const Duration(seconds: 20),
+      );
 
   Future<http.Response?> _post(String url, Map<String, dynamic> body) =>
       _sendWithRetry(() => http.post(
@@ -3005,7 +3111,7 @@ class AppState extends ChangeNotifier {
   /// не висеть в тестах; throttle по времени.
   void _maybeAutoBackup() {
     if (!backupEnabled) return;
-    if (!AppConfig.isOnlineEnabled || !onlineOverride) return;
+    if (!AppConfig.isOnlineEnabled || !canUseNetwork) return;
     final now = DateTime.now();
     if (_lastBackupAttempt != null &&
         now.difference(_lastBackupAttempt!) < const Duration(seconds: 60)) {
@@ -3043,7 +3149,7 @@ class AppState extends ChangeNotifier {
 
   /// Записать копию ведомости в базу. null = успех, иначе текст отказа.
   Future<String?> backupVisitsNow() async {
-    if (!AppConfig.isOnlineEnabled || !onlineOverride) {
+    if (!AppConfig.isOnlineEnabled || !canUseNetwork) {
       return 'нет связи с базой — бэкап не сделан';
     }
     try {
@@ -3074,7 +3180,7 @@ class AppState extends ChangeNotifier {
 
   /// Вернуть ведомость из последней копии в базе. null = успех.
   Future<String?> restoreVisitsBackup() async {
-    if (!AppConfig.isOnlineEnabled || !onlineOverride) {
+    if (!AppConfig.isOnlineEnabled || !canUseNetwork) {
       return 'нет связи с базой';
     }
     try {
@@ -3124,7 +3230,7 @@ class AppState extends ChangeNotifier {
   /// Стирание GPS-трека команды из базы. Без ответа сервера локальные
   /// данные не трогаем — иначе «после отвязки линия осталась».
   Future<String?> eraseTeamTrack(String teamId) async {
-    if (!onlineOverride || !AppConfig.isOnlineEnabled) {
+    if (!canUseNetwork || !AppConfig.isOnlineEnabled) {
       return 'нет связи — трек не стёрт';
     }
     try {
@@ -3139,7 +3245,8 @@ class AppState extends ChangeNotifier {
     } catch (e) {
       return '$e';
     }
-    liveTracks.remove(teamId);
+    trackLogs.remove(teamId);
+    memberTrackLogs.remove(teamId);
     clearedTrackDisplay.add(teamId);
     logEntries.insert(0, '$logStamp — трек команды $teamId стёрт');
     _trimLog();
@@ -3158,8 +3265,8 @@ class AppState extends ChangeNotifier {
     final now = DateTime.now();
     for (final id in ids) {
       trackVisibleFrom[id] = now;
-      liveTracks[id]?.clear();
-      liveMemberTracks[id]?.clear();
+      trackLogs[id]?.clear();
+      memberTrackLogs[id]?.clear();
       clearedTrackDisplay.add(id);
       memberMaxSpeedKmh.remove(id);
     }
@@ -3218,6 +3325,90 @@ class AppState extends ChangeNotifier {
   double memberMaxSpeed(String teamId, int memberIndex) {
     _ensureMaxSpeedDay();
     return memberMaxSpeedKmh[teamId]?[memberIndex] ?? 0;
+  }
+
+  /// Скорость «сейчас» по двум последним точкам трека, км/ч.
+  /// null — точек мало, время неизвестно или получился «телепорт».
+  double? fixSpeedKmh(TrackLog log, {DateTime? now}) {
+    final fixes = log.fixes;
+    if (fixes.length < 2) return null;
+    final a = fixes[fixes.length - 2];
+    final b = fixes.last;
+    final aAt = a.at;
+    final bAt = b.at;
+    if (aAt == null || bAt == null) return null;
+    final seconds = bAt.difference(aAt).inMilliseconds / 1000.0;
+    if (seconds <= 0 || seconds > 180) return null;
+    final meters = GpsFilter.metersBetween(a.lat, a.lng, b.lat, b.lng);
+    final kmh = meters / seconds * 3.6;
+    if (kmh > AppConfig.maxPlausibleSpeedKmh) return null;
+    return kmh;
+  }
+
+  /// Строки выноски на карте по каждому участнику команды: фамилия,
+  /// скорость сейчас, максимум за сутки и когда была последняя точка.
+  List<MapFixInfo> teamMemberFixes(Team team, {DateTime? now}) {
+    final clock = now ?? DateTime.now();
+    final logs = memberTrackLogs[team.id] ?? const <int, TrackLog>{};
+    final infos = <MapFixInfo>[];
+    for (final entry in logs.entries) {
+      final log = entry.value;
+      if (log.fixes.isEmpty) continue;
+      final at = log.fixes.last.at;
+      final last = log.fixes.last;
+      infos.add(MapFixInfo(
+        who: team.memberSurname(people, entry.key),
+        memberIndex: entry.key,
+        speedKmh: fixSpeedKmh(log, now: clock),
+        maxSpeedKmh: memberMaxSpeed(team.id, entry.key),
+        at: at,
+        minutesAgo: at == null ? null : clock.difference(at).inMinutes,
+        position: LatLng(last.lat, last.lng),
+      ));
+    }
+    infos.sort((a, b) => a.who.compareTo(b.who));
+    return infos;
+  }
+
+  /// Данные выноски по одному участнику (null — у него нет точек трека).
+  MapFixInfo? memberFixInfo(Team team, int memberIndex, {DateTime? now}) {
+    for (final info in teamMemberFixes(team, now: now)) {
+      if (info.memberIndex == memberIndex) return info;
+    }
+    return null;
+  }
+
+  /// Участники команды, у которых есть своя точка и свой телефон.
+  /// Карта рисует по ним отдельные метки с фамилией.
+  List<MapFixInfo> teamMemberMarkers(Team team, {DateTime? now}) {
+    final infos = teamMemberFixes(team, now: now)
+        .where((info) => info.position != null)
+        .toList();
+    // Один телефон в команде — отдельная метка не нужна: она ляжет ровно
+    // на значок команды и будет только мешать.
+    if (infos.length < 2) return const <MapFixInfo>[];
+    return infos;
+  }
+
+  /// Скорость команды «сейчас» — по самому свежему телефону в составе.
+  /// Если треков участников нет, считается по общей линии команды.
+  double? teamSpeedNow(Team team) {
+    final infos = teamMemberFixes(team);
+    double? best;
+    int? bestAge;
+    for (final info in infos) {
+      final speed = info.speedKmh;
+      if (speed == null) continue;
+      final age = info.minutesAgo;
+      if (best == null || (age != null && (bestAge == null || age < bestAge))) {
+        best = speed;
+        bestAge = age;
+      }
+    }
+    if (best != null) return best;
+    final own = trackLogs[team.id];
+    if (own == null) return null;
+    return fixSpeedKmh(own);
   }
 
   Future<void> _persistTrackWindow() async {
@@ -3308,7 +3499,10 @@ class AppState extends ChangeNotifier {
         'limit': '$pageSize',
         'offset': '$offset',
       });
-      final response = await _get(uri.toString());
+      // Выгрузка за день листает по 1000 точек: одной странице на слабой
+      // связи 20 с мало, поэтому здесь даём минуту (и всё равно 3 попытки).
+      final response = await _get(uri.toString(),
+          timeout: const Duration(seconds: 60));
       if (response == null) {
         throw StateError(networkError ?? 'Нет ответа от Supabase');
       }
@@ -3433,6 +3627,125 @@ class AppState extends ChangeNotifier {
     );
   }
 
+  /// GPX из точек, которые уже записаны на ЭТОМ телефоне — без базы.
+  ///
+  /// Зачем: раньше «Экспорт GPX» у гонщика ходил в Supabase, и без связи
+  /// (а на площадке её часто нет) человек получал «Bad state: TimeoutException
+  /// after 0:00:20» и оставался без файла. Телефон при этом хранит свой трек
+  /// целиком — из него и собираем GPX. Точки идут кусками `<trkseg>` по тем же
+  /// правилам, что и линия на карте: пауза дольше 3 минут и «телепорт»
+  /// разрывают отрезок, а не тянут прямую через лес.
+  DailyTrackExport exportLocalTrackGpx(Team team) {
+    final grouped = <int, List<TrackFix>>{};
+    final memberLogs = memberTrackLogs[team.id] ?? const <int, TrackLog>{};
+    for (final entry in memberLogs.entries) {
+      if (entry.value.fixes.isNotEmpty) {
+        grouped[entry.key] = List<TrackFix>.of(entry.value.fixes);
+      }
+    }
+    if (grouped.isEmpty) {
+      final own = trackLogs[team.id];
+      if (own != null && own.fixes.isNotEmpty) {
+        grouped[0] = List<TrackFix>.of(own.fixes);
+      }
+    }
+
+    final names = team.memberNames(people);
+    final memberKm = <int, double>{};
+    var pointCount = 0;
+    var maxKmh = 0.0;
+    final total = StringBuffer()
+      ..writeln('<?xml version="1.0" encoding="UTF-8"?>')
+      ..writeln('<gpx version="1.1" creator="TOKE" '
+          'xmlns="http://www.topografix.com/GPX/1/1">');
+
+    for (final entry in grouped.entries.toList()
+      ..sort((a, b) => a.key.compareTo(b.key))) {
+      final member = entry.key;
+      final fixes = entry.value..sort((a, b) {
+          final aAt = a.at;
+          final bAt = b.at;
+          if (aAt == null || bAt == null) return 0;
+          return aAt.compareTo(bAt);
+        });
+      final memberName = member >= 0 && member < names.length
+          ? names[member]
+          : 'Участник ${member + 1}';
+      var km = 0.0;
+      var memberMax = 0.0;
+      final segments = <List<TrackFix>>[];
+      var current = <TrackFix>[fixes.first];
+      for (var i = 1; i < fixes.length; i++) {
+        final a = fixes[i - 1];
+        final b = fixes[i];
+        final aAt = a.at;
+        final bAt = b.at;
+        var split = false;
+        if (aAt != null && bAt != null) {
+          final gap = bAt.difference(aAt);
+          if (gap.isNegative || gap > const Duration(minutes: 3)) {
+            split = true;
+          } else {
+            final meters =
+                GpsFilter.metersBetween(a.lat, a.lng, b.lat, b.lng);
+            final seconds = gap.inMilliseconds / 1000.0;
+            if (seconds <= 0) {
+              split = true;
+            } else {
+              final speed = meters / seconds;
+              if (speed > kMaxTrackSpeedMps && meters >= 150) {
+                split = true;
+              } else if (seconds >= 2 && meters / seconds <= kMaxTrackSpeedMps) {
+                km += meters / 1000.0;
+                final kmh = speed * 3.6;
+                if (kmh <= AppConfig.maxPlausibleSpeedKmh && kmh > memberMax) {
+                  memberMax = kmh;
+                }
+              }
+            }
+          }
+        }
+        if (split) {
+          segments.add(current);
+          current = <TrackFix>[b];
+        } else {
+          current.add(b);
+        }
+      }
+      segments.add(current);
+
+      total.writeln('<trk><name>${_xmlEscape(memberName)}</name>'
+          '<desc>Трек с телефона: ${km.toStringAsFixed(3)} км</desc>');
+      for (final segment in segments) {
+        if (segment.isEmpty) continue;
+        total.writeln('<trkseg>');
+        for (final fix in segment) {
+          pointCount++;
+          total.write('<trkpt lat="${fix.lat.toStringAsFixed(7)}" '
+              'lon="${fix.lng.toStringAsFixed(7)}">');
+          final at = fix.at;
+          if (at != null) {
+            total.write('<time>${at.toUtc().toIso8601String()}</time>');
+          }
+          total.writeln('</trkpt>');
+        }
+        total.writeln('</trkseg>');
+      }
+      total.writeln('</trk>');
+      memberKm[member] = km;
+      if (memberMax > maxKmh) maxKmh = memberMax;
+    }
+    total.writeln('</gpx>');
+
+    return DailyTrackExport(
+      gpx: total.toString(),
+      kilometers: memberKm.values.fold<double>(0, (a, b) => a + b),
+      pointCount: pointCount,
+      memberKilometers: memberKm,
+      maxSpeedKmh: maxKmh,
+    );
+  }
+
   /// Последняя сетевая ошибка (для вкладки «Связь»)
   String? networkError;
 
@@ -3441,7 +3754,7 @@ class AppState extends ChangeNotifier {
   String get _cpsUrl => '${AppConfig.supabaseUrl}/rest/v1/checkpoints';
 
   Future<void> syncPending() async {
-    if (!AppConfig.isOnlineEnabled || !onlineOverride ||
+    if (!AppConfig.isOnlineEnabled || !canUseNetwork ||
         pendingQueue.isEmpty || syncing) return;
     syncing = true;
     notifyListeners();
@@ -3492,7 +3805,7 @@ class AppState extends ChangeNotifier {
   bool _pulling = false;
 
   Future<void> pullFromCloud() async {
-    if (!AppConfig.isOnlineEnabled || !onlineOverride) return;
+    if (!AppConfig.isOnlineEnabled || !canUseNetwork) return;
     if (_pulling) return; // не накладываем опросы друг на друга
     _pulling = true;
     try {
@@ -3532,23 +3845,16 @@ class AppState extends ChangeNotifier {
             // не рисуем и не подгружаем — иначе старые «звёзды» возвращались
             // после каждого перезапуска приложения.
             if (!isTrackPointVisible(tid, at)) continue;
-            final list = liveTracks.putIfAbsent(tid, () => []);
-            if (list.length > 3000) list.removeRange(0, list.length - 3000);
-            // не дублируем одну и ту же точку
-            if (list.isEmpty ||
-                list.last.latitude != lat ||
-                list.last.longitude != lng) {
-              final point = LatLng(lat, lng);
-              list.add(point);
-              if (list.length > 4000) list.removeRange(0, list.length - 4000);
-              final memberLine = liveMemberTracks.putIfAbsent(tid, () => {})
-                  .putIfAbsent(member, () => []);
-              if (memberLine.isEmpty || memberLine.last.latitude != lat || memberLine.last.longitude != lng) {
-                memberLine.add(point);
-                if (memberLine.length > 4000) memberLine.removeRange(0, memberLine.length - 4000);
-              }
-              lastMemberFix.putIfAbsent(tid, () => {})[member] = point;
-            }
+            // Порядок и дубли проверяет журнал: облачные точки приходят
+            // пакетами по номеру события, и старая точка, дописанная в конец
+            // списка, раньше заставляла линию «прыгать назад».
+            final log = trackLogs.putIfAbsent(tid, () => TrackLog());
+            if (!log.add(lat, lng, at: at)) continue;
+            memberTrackLogs.putIfAbsent(tid, () => {})
+                .putIfAbsent(member, () => TrackLog())
+                .add(lat, lng, at: at);
+            lastMemberFix.putIfAbsent(tid, () => {})[member] =
+                LatLng(lat, lng);
           }
         }
       }
@@ -4007,9 +4313,10 @@ class AppState extends ChangeNotifier {
           logEntries.insert(0,
               "${ev.timeLabel} — 🆘 SOS! ${team.title}${ev.lat != null ? ' (${ev.lat!.toStringAsFixed(4)}, ${ev.lng!.toStringAsFixed(4)})' : ''}");
           _trimLog();
-          if (ev.lat != null && ev.lng != null) {
-            liveTracks.putIfAbsent(team.id, () => []).add(LatLng(ev.lat!, ev.lng!));
-          }
+          // Координаты SOS остаются в sosPos и рисуются отдельной меткой.
+          // Раньше они дописывались в линию трека — если SOS нажали из
+          // другого места (или событие пришло из облака позже), линия уходила
+          // в сторону и возвращалась: то самое закольцевание.
           break;
         case 4: // SOS СНЯТ
           sosAt.remove(team.id);
@@ -4051,7 +4358,7 @@ class AppState extends ChangeNotifier {
 
   /// Отправить справочник команд и КП в облако (кнопка в «Связь»).
   Future<void> pushDirectories({bool quiet = false}) async {
-    if (!AppConfig.isOnlineEnabled || !onlineOverride) return;
+    if (!AppConfig.isOnlineEnabled || !canUseNetwork) return;
     syncing = true;
     notifyListeners();
     String? err;
@@ -4196,6 +4503,33 @@ class AppState extends ChangeNotifier {
     if (id == null) return null;
     final found = teams.where((t) => t.id == id).toList();
     return found.isEmpty ? null : found.first;
+  }
+
+  /// Сохранить настройки мероприятия. Возвращает название для журнала.
+  Future<String> saveRaceProfile(RaceProfile profile) async {
+    final normalized = profile.normalized();
+    raceProfile = normalized;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('toke_race_profile', normalized.encode());
+    logEntries.insert(
+        0, '$liveClockLabel — настройка гонки: «${normalized.safeTitle}»');
+    _trimLog();
+    notifyListeners();
+    return normalized.safeTitle;
+  }
+
+  /// Вход организатора по PIN. Верный PIN открывает «Штаб организатора»
+  /// до перезапуска приложения.
+  bool unlockOrganizer(String pin) {
+    if (!raceProfile.checkPin(pin)) return false;
+    organizerUnlocked = true;
+    notifyListeners();
+    return true;
+  }
+
+  void lockOrganizer() {
+    organizerUnlocked = false;
+    notifyListeners();
   }
 
   Future<void> setSteward(String name) async {
@@ -4613,7 +4947,7 @@ extension RaceAnalytics on AppState {
         }
       }
     }
-    final track = liveTracks[t.id];
+    final track = trackLogs[t.id];
     if (track != null && track.isNotEmpty) {
       final nowH = _hoursFromLabel(liveClockLabel);
       if (nowH != null) {

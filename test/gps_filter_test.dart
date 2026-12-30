@@ -1,10 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:toke_app/data/track_log.dart';
 import 'package:toke_app/state/gps_filter.dart';
 
 /// Фильтр GPS-выбросов: звёзды на треке (24.12.2026 — прыжки 440…1100 м)
 /// не должны ни писаться в базу, ни попадать в GPX-экспорт.
 void main() {
-  final f = const GpsFilter();
+  const f = GpsFilter();
   final t0 = DateTime.utc(2026, 12, 24, 10);
 
   group('GpsFilter.judge', () {
@@ -80,7 +81,7 @@ void main() {
           GpsVerdict.badSpeed);
     });
 
-    test('правдоподобный рывок на границе (~890 м за 60 с ≈ 14,8 м/с)', () {
+    test('рывок ~890 м за 60 с (≈14,8 м/с) принимается', () {
       expect(
           f.judge(
               lat: 61.7880,
@@ -90,6 +91,25 @@ void main() {
               prevLng: 34.3500,
               prevAt: t0),
           GpsVerdict.accept);
+    });
+  });
+
+  group('быстрый ход', () {
+    test('кайт 60 км/ч (~167 м за 10 с) — это не выброс', () {
+      expect(
+          f.judge(
+              lat: 61.7815,
+              lng: 34.3500,
+              at: t0.add(const Duration(seconds: 10)),
+              prevLat: 61.7800,
+              prevLng: 34.3500,
+              prevAt: t0),
+          GpsVerdict.accept);
+    });
+
+    test('порог по умолчанию — 45 м/с (162 км/ч), а не 15 м/с', () {
+      expect(f.maxSpeedMps, kMaxTrackSpeedMps);
+      expect(TrackLog().maxSpeedMps, kMaxTrackSpeedMps);
     });
   });
 
@@ -152,9 +172,10 @@ void main() {
               accuracyM: 500),
           isFalse);
       // После отказа по точности прыжок меряется от той же принятой точки.
+      // ~3,3 км за 40 с ≈ 83 м/с — вот это уже «звезда», а не кайт.
       expect(
           g.accept(key,
-              lat: 61.7900,
+              lat: 61.8100,
               lng: 34.3500,
               at: t0.add(const Duration(seconds: 40)),
               accuracyM: 10),

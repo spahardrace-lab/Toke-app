@@ -387,7 +387,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
             Wrap(spacing: 6, runSpacing: 6, children: [
               for (final key in ['all', 'mix', 'fem', 'male'])
                 ChoiceChip(
-                  label: Text('${catLabels[key]}${key == 'all' ? '' : ' (${state.countInCat(key!)})'}'),
+                  label: Text('${catLabels[key]}${key == 'all' ? '' : ' (${state.countInCat(key)})'}'),
                   selected: cat == key,
                   selectedColor: catColors[key]!.withOpacity(.18),
                   onSelected: (_) => setState(() => cat = key),

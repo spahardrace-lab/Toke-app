@@ -59,15 +59,15 @@ class AppConfig {
 
   /// Версия сборки — показывается в шапке приложения.
   /// Меняйте вместе с version в pubspec.yaml!
-  /// Название гонки — печатается в шапке ведомостей и листа стоянок.
-  /// Позже станет полем в «Настройке гонки» (вход организатора).
+  /// Название гонки живёт в настройках телефона (RaceProfile), а не здесь:
+  /// его задаёт организатор в «Штабе организатора».
   static const String raceTitle = 'ТРАНС-ОНЕГО 2027';
 
-  static const String appVersion = '1.10.10+98';
+  static const String appVersion = '1.10.17+105';
 
   /// Отпечаток сборки: меняется вместе с main.dart.
   /// Если в шапке «роли» нет — значит установлен старый main.dart.
-  static const String buildStamp = 'УДЕРЖАНИЕ • ФИНИШ БЕЗ УХОДА';
+  static const String buildStamp = 'КАРТА • МЕТКИ УЧАСТНИКОВ';
   static const String buildTag = 'Связь • 26 КП • команды из базы';
 
   /// Мастер-PIN главного судьи (доступ ко всем КП)
@@ -161,12 +161,25 @@ class AppConfig {
         '?id=1IouavGO70nGZS9h16sxpXkMKONVC0RzZ&export=download&confirm=t',
   ];
 
+  /// Все адреса манифеста в порядке обхода: основной, затем зеркала.
+  ///
+  /// Список собирается здесь, а не в сервисе, чтобы порядок и состав
+  /// источников были видны в одном месте. Повторы убираются: зеркала
+  /// исторически дублируют основной адрес, и опрашивать его дважды незачем.
+  static List<String> get manifestUrls {
+    final urls = <String>[];
+    for (final url in [manifestUrl, ...manifestMirrors]) {
+      if (url.isNotEmpty && !urls.contains(url)) urls.add(url);
+    }
+    return urls;
+  }
+
   /// Номер последней известной сборки — на случай, если манифест не читается
   /// вообще (нет сети, Drive закрыл доступ). Служит только для ПОДСКАЗКИ:
   /// «ваша версия старая, обновитесь из папки». Скачать по этому номеру
   /// нельзя: у файла нет проверенной контрольной суммы.
   /// Обновляется при каждом релизе.
-  static const int latestKnownCode = 83;
+  static const int latestKnownCode = 105;
 
   /// Куда идти за сборками, если скачивание не удалось.
   static const String updateFolderUrl =

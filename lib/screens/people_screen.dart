@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../state/app_state.dart';
+import 'organizer_gate.dart';
 
 /// «Участники гонки»: общий список людей штаба и распределение по командам
 /// галочками. Составы — раскрывающиеся списки, чтобы не прокручивать
@@ -33,6 +34,8 @@ class _PeopleScreenState extends State<PeopleScreen> {
   }
 
   Future<void> _add() async {
+    if (!await requireOrganizer(context, widget.state)) return;
+    if (!mounted) return;
     final name = _ctrl.text.trim();
     if (name.isEmpty) {
       _toast('Введите фамилию и имя участника');
@@ -48,6 +51,8 @@ class _PeopleScreenState extends State<PeopleScreen> {
   }
 
   Future<void> _toggle(String personId, String teamId, bool inTeam) async {
+    if (!await requireOrganizer(context, widget.state)) return;
+    if (!mounted) return;
     if (inTeam) {
       // Убрать из команды: состав минус этот человек.
       final team = widget.state.teams
@@ -62,6 +67,8 @@ class _PeopleScreenState extends State<PeopleScreen> {
   }
 
   Future<void> _delete(dynamic person) async {
+    if (!await requireOrganizer(context, widget.state)) return;
+    if (!mounted) return;
     final ok = await widget.state.deletePerson(person.id as String);
     _toast(ok
         ? '${person.name}: удалён из списка'
@@ -80,26 +87,46 @@ class _PeopleScreenState extends State<PeopleScreen> {
           body: ListView(
             padding: const EdgeInsets.all(12),
             children: [
-              Row(children: [
-                Expanded(
-                  child: TextField(
-                    controller: _ctrl,
-                    textInputAction: TextInputAction.done,
-                    decoration: const InputDecoration(
-                      labelText: 'Новый участник',
-                      hintText: 'Фамилия Имя',
-                      border: OutlineInputBorder(),
-                      isDense: true,
+              if (!state.organizerUnlocked)
+                Card(
+                  color: Colors.orange.shade50,
+                  child: ListTile(
+                    leading: Icon(Icons.lock_outline,
+                        color: Colors.orange.shade900),
+                    title: const Text('Только просмотр',
+                        style: TextStyle(fontWeight: FontWeight.bold)),
+                    subtitle: const Text(
+                        'Добавлять участников и менять составы может '
+                        'организатор.'),
+                    trailing: TextButton(
+                      onPressed: () async {
+                        await askOrganizerPin(context, state);
+                      },
+                      child: const Text('PIN'),
                     ),
-                    onSubmitted: (_) => _add(),
                   ),
-                ),
-                const SizedBox(width: 8),
-                FilledButton(
-                  onPressed: _add,
-                  child: const Text('Добавить'),
-                ),
-              ]),
+                )
+              else
+                Row(children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _ctrl,
+                      textInputAction: TextInputAction.done,
+                      decoration: const InputDecoration(
+                        labelText: 'Новый участник',
+                        hintText: 'Фамилия Имя',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                      onSubmitted: (_) => _add(),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: _add,
+                    child: const Text('Добавить'),
+                  ),
+                ]),
               const SizedBox(height: 8),
               Text(
                 'Всего в списке: ${people.length}. Отметьте галочками, '
@@ -124,8 +151,9 @@ class _PeopleScreenState extends State<PeopleScreen> {
                           controlAffinity: ListTileControlAffinity.leading,
                           title: Text(p.name),
                           value: team.memberIds.contains(p.id),
-                          onChanged: (v) =>
-                              _toggle(p.id, team.id, v == true),
+                          onChanged: state.organizerUnlocked
+                              ? (v) => _toggle(p.id, team.id, v == true)
+                              : null,
                         ),
                       if (people.isEmpty)
                         const Padding(
@@ -147,11 +175,13 @@ class _PeopleScreenState extends State<PeopleScreen> {
                         ListTile(
                           dense: true,
                           title: Text(p.name),
-                          trailing: IconButton(
-                            tooltip: 'Удалить',
-                            icon: const Icon(Icons.delete_outline),
-                            onPressed: () => _delete(p),
-                          ),
+                          trailing: state.organizerUnlocked
+                              ? IconButton(
+                                  tooltip: 'Удалить',
+                                  icon: const Icon(Icons.delete_outline),
+                                  onPressed: () => _delete(p),
+                                )
+                              : const Icon(Icons.lock_outline, size: 18),
                         ),
                     ],
                   ),

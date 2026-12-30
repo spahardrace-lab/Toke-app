@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../state/app_state.dart';
+import 'organizer_gate.dart';
 import 'team_chat.dart';
 
 /// Карточка команды: состав, номер, цвет, позиция на маршруте, удаление.
@@ -155,8 +156,12 @@ Future<void> showTeamSheet(BuildContext context, AppState state, String teamId) 
                   textAlign: TextAlign.center,
                   style: const TextStyle(fontSize: 12, color: Colors.black54)),
               const SizedBox(height: 12),
+              // Правка состава, названия и удаление команды — дело штаба:
+              // в поле эта кнопка не должна открываться без PIN.
               ElevatedButton.icon(
-                onPressed: () {
+                onPressed: () async {
+                  if (!await requireOrganizer(context, state)) return;
+                  if (!context.mounted) return;
                   Navigator.pop(ctx);
                   showTeamEditor(context, state, teamId);
                 },

@@ -1,5 +1,11 @@
 // Снимки для просмотра: собираем настоящие печатные документы приложения и
-// складываем их в /home/user/preview, чтобы посмотреть глазами до сборки.
+// складываем их в папку `preview/` в корне проекта, чтобы посмотреть глазами
+// до сборки.
+//
+// Путь именно относительный: раньше здесь стоял абсолютный /home/user/preview,
+// и на любой другой машине (в том числе на сборщике GitHub Actions) тест падал
+// на createSync — права на запись в /home/user есть только в одной песочнице.
+// Переопределить папку можно переменной окружения TOKE_PREVIEW_DIR.
 import 'dart:io';
 
 import 'package:flutter/widgets.dart';
@@ -69,18 +75,20 @@ void main() {
       }
     }
 
-    Directory('/home/user/preview').createSync(recursive: true);
+    final outDir = Directory(
+        Platform.environment['TOKE_PREVIEW_DIR'] ?? 'preview');
+    outDir.createSync(recursive: true);
 
     // runAsync — потому что внутри настоящая работа с ассетами и растеризация
     // карты, а не только перерисовка кадров.
     final itogi = await tester.runAsync(() => PrintPreview.race(state));
     expect(itogi, isNotNull);
-    File('/home/user/preview/itogi.pdf').writeAsBytesSync(itogi!);
+    File('${outDir.path}/itogi.pdf').writeAsBytesSync(itogi!);
 
     final matrix =
         await tester.runAsync(() => PrintPreview.race(state, detailed: true));
     expect(matrix, isNotNull);
-    File('/home/user/preview/svodnaya-vhod-vyhod.pdf').writeAsBytesSync(matrix!);
+    File('${outDir.path}/svodnaya-vhod-vyhod.pdf').writeAsBytesSync(matrix!);
 
     // Отдельно — сама карта, чтобы видеть, что она нарисовалась.
     final map = await tester.runAsync(() => renderNightMap(
@@ -100,16 +108,16 @@ void main() {
         ));
     print('КАРТА: ${map?.length} байт');
     if (map != null) {
-      File('/home/user/preview/karta.png').writeAsBytesSync(map);
+      File('${outDir.path}/karta.png').writeAsBytesSync(map);
     }
 
     final nights = await tester.runAsync(() => PrintPreview.nights(state));
     expect(nights, isNotNull);
-    File('/home/user/preview/nochnye-stoyanki.pdf').writeAsBytesSync(nights!);
+    File('${outDir.path}/nochnye-stoyanki.pdf').writeAsBytesSync(nights!);
 
-    expect(itogi!.length, greaterThan(2000));
-    expect(matrix!.length, greaterThan(2000));
-    expect(nights!.length, greaterThan(2000));
+    expect(itogi.length, greaterThan(2000));
+    expect(matrix.length, greaterThan(2000));
+    expect(nights.length, greaterThan(2000));
 
     state.dispose();
     await tester.pumpWidget(const SizedBox());

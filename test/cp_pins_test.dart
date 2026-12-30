@@ -4,7 +4,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:toke_app/config.dart';
 import 'package:toke_app/data/toke_data.dart';
-import 'package:toke_app/models/models.dart';
 import 'package:toke_app/state/app_state.dart';
 
 void main() {
